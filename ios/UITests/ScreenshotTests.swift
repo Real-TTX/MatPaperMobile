@@ -190,6 +190,39 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["reviewNext"].tap()
         expectation(for: NSPredicate(format: "label BEGINSWITH '2 von'"), evaluatedWith: position)
         waitForExpectations(timeout: 5)
+        if writes {
+            // MatPaper's suggestions (user 11.12.2026: a tapped one must show it was chosen): the Quittung's letterhead suggests the bakery – a
+            // tap takes it (checked, and "Übernehmen legt es so ab" names it), a second tap puts it back (made once, it is MatPaper's correspondent
+            // from then on: the next run finds it as the existing one). The Abschlagsplan gets the Stadtwerke by itself: nothing to suggest there.
+            app.buttons["reviewPrevious"].tap()
+            expectation(for: NSPredicate(format: "label BEGINSWITH '1 von'"), evaluatedWith: position)
+            waitForExpectations(timeout: 5)
+            let bakery = app.buttons.matching(NSPredicate(format: "identifier == 'suggestion' AND label CONTAINS 'Sonnenschein GmbH'")).firstMatch
+            var steps = 0
+            while !bakery.waitForExistence(timeout: 4) && steps < 2 {
+                app.buttons["reviewNext"].tap()
+                steps += 1
+            }
+            XCTAssertTrue(bakery.exists, "MatPaper suggests the bakery for the Quittung")
+            XCTAssertFalse(bakery.isSelected)
+            // a short drag: the suggestions and "Übernehmen legt es so ab" below the first page, the row still clear of the bar at the top
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            sleep(1)
+            XCTAssertTrue(bakery.isHittable, "the suggestion can be tapped")
+            shot(app, "21a-inbox-suggestion")
+            bakery.tap()
+            expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: bakery)
+            waitForExpectations(timeout: 10)
+            let outcome = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'outcomeCorrespondent' AND label CONTAINS 'Sonnenschein'")).firstMatch
+            XCTAssertTrue(outcome.waitForExistence(timeout: 5), "what confirming files names the correspondent taken")
+            sleep(1)
+            shot(app, "21b-inbox-suggestion-taken")
+            bakery.tap()
+            expectation(for: NSPredicate(format: "isSelected == false"), evaluatedWith: bakery)
+            waitForExpectations(timeout: 10)
+            XCTAssertFalse(outcome.exists, "a second tap puts the correspondent back")
+        }
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // scanning: the tab opens the scanner, which takes two sheets by itself

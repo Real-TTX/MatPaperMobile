@@ -93,9 +93,6 @@
 "Check and confirm" = "Prüfen und übernehmen";
 "Ignore" = "Ignorieren";
 "Confirming files it into its storage location; MatPaper names and sorts the file by the fields." = "Übernehmen legt es in seinem Speicherort ab; MatPaper benennt und sortiert die Datei nach den Feldern.";
-"Correspondent: %@" = "Korrespondent: %@";
-"New correspondent: %@" = "Neuer Korrespondent: %@";
-"Archive number from the label: %@" = "Archivnummer vom Etikett: %@";
 "Waiting (%lld)" = "Wartet (%lld)";
 "Ignored (%lld)" = "Ignoriert (%lld)";
 "Confirm" = "Übernehmen";
@@ -408,3 +405,14 @@
 "Left as it is" = "Bleibt, wie es ist";
 "%lld of the newest %lld would come in now." = "%1$lld der neuesten %2$lld würden jetzt geholt.";
 "Check" = "Prüfen";
+
+/* the suggestions of the inbox: taken ones checked, a second tap puts them back (11.12.2026) */
+"Suggested by MatPaper" = "Vorschläge von MatPaper";
+"A tap takes a suggestion, a second tap puts it back." = "Antippen übernimmt einen Vorschlag, nochmal antippen nimmt ihn zurück.";
+"New correspondent" = "Neuer Korrespondent";
+"New correspondent – made in MatPaper" = "Neuer Korrespondent – in MatPaper angelegt";
+"Archive number from the label" = "Archivnummer vom Etikett";
+"Taken" = "Gewählt";
+"Tap to put it back" = "Antippen nimmt ihn zurück";
+"Tap to take it" = "Antippen übernimmt ihn";
+"Confirming files it as" = "Übernehmen legt es so ab";

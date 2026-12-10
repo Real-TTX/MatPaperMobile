@@ -10,6 +10,10 @@ struct DocumentView: View {
     let store: PaperStore
     @State private var document: PaperDocument
     @State private var suggestions: Suggestions?
+    /// The document before a suggestion was taken: a second tap on a taken suggestion puts its field back to this.
+    @State private var original: PaperDocument
+    /// The suggestion being sent to MatPaper (its row shows a spinner).
+    @State private var choosing: String?
     @State private var preview: URL?
     @State private var opening = false
     @State private var editing: FilingEditor.Mode?
@@ -32,6 +36,7 @@ struct DocumentView: View {
         self.store = store
         self.flow = flow
         _document = State(initialValue: document)
+        _original = State(initialValue: document)
     }
 
     private var me: PaperMe? { store.me }
@@ -65,10 +70,11 @@ struct DocumentView: View {
 
             if flow != nil {
                 // the review: the decisions are in the bar at the bottom; here what helps deciding
-                if document.isReading || (suggestions.map(hasSuggestions) ?? false) || document.storageLocation != nil {
-                    reviewHints
-                }
+                reviewHints
             } else if document.isPending || document.isIgnored {
+                if document.isPending, canFile, let suggestions, !choices(suggestions).isEmpty {
+                    suggestionSection(suggestions)
+                }
                 inboxSection
             }
 
@@ -81,8 +87,7 @@ struct DocumentView: View {
                         DocumentResultsView(store: store, filter: filter, title: title)
                     }
                 } else {
-                    LabeledContent("Correspondent", value: document.correspondent?.name ?? "–")
-                    LabeledContent("Document type", value: document.documentType?.name ?? "–")
+                    // correspondent, type and archive number are in "Confirming files it as" above
                     if let project = document.project {
                         LabeledContent("Project", value: project.name)
                     }
@@ -90,7 +95,7 @@ struct DocumentView: View {
                         LabeledContent("Tags") { TagChips(tags: document.tagList) }
                     }
                 }
-                if let number = document.archiveSerialNumber {
+                if flow == nil, let number = document.archiveSerialNumber {
                     LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number)")
                 }
             } header: {
@@ -241,27 +246,42 @@ struct DocumentView: View {
         }
     }
 
-    private func hasSuggestions(_ suggestions: Suggestions) -> Bool {
-        (suggestions.existingCorrespondent.map { $0.id != document.correspondent?.id } ?? false)
-            || !suggestions.correspondents.isEmpty
-            || (suggestions.archiveSerialNumber.map { $0 != document.archiveSerialNumber } ?? false)
-    }
-
-    /// The review: MatPaper still reading, its suggestions (one tap each), where confirming files it.
+    /// The review: MatPaper still reading, its suggestions (a tap takes one, a second tap puts it back), and what confirming files.
+    @ViewBuilder
     private var reviewHints: some View {
-        Section {
-            if document.isReading {
+        if document.isReading {
+            Section {
                 Label("MatPaper is still reading the text …", systemImage: "text.viewfinder")
                     .foregroundStyle(.secondary)
             }
-            if let suggestions, canFile {
-                suggestionRows(suggestions)
-            }
-            if let location = document.storageLocation {
-                LabeledContent("Will be filed in", value: location.name)
-            }
+        }
+        if canFile, let suggestions, !choices(suggestions).isEmpty {
+            suggestionSection(suggestions)
+        }
+        Section {
+            outcomeRows
         } header: {
-            Text("Inbox")
+            canFile ? Text("Confirming files it as") : Text("Filing")
+        }
+    }
+
+    /// What "Confirm" files: the correspondent, the type, the archive number, the storage location – a taken suggestion shows here at once.
+    @ViewBuilder
+    private var outcomeRows: some View {
+        LabeledContent("Correspondent") {
+            Text(verbatim: document.correspondent?.name ?? String(localized: "None"))
+                .foregroundStyle(document.correspondent == nil ? .secondary : .primary)
+        }
+        .accessibilityIdentifier("outcomeCorrespondent")
+        LabeledContent("Document type") {
+            Text(verbatim: document.documentType?.name ?? String(localized: "None"))
+                .foregroundStyle(document.documentType == nil ? .secondary : .primary)
+        }
+        if let number = document.archiveSerialNumber {
+            LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number)")
+        }
+        if let location = document.storageLocation {
+            LabeledContent("Will be filed in", value: location.name)
         }
     }
 
@@ -341,9 +361,6 @@ struct DocumentView: View {
                     Label("MatPaper is still reading the text …", systemImage: "text.viewfinder")
                         .foregroundStyle(.secondary)
                 }
-                if let suggestions, canFile {
-                    suggestionRows(suggestions)
-                }
                 if canFile {
                     Button {
                         editing = .confirm
@@ -380,35 +397,129 @@ struct DocumentView: View {
         }
     }
 
-    @ViewBuilder
-    private func suggestionRows(_ suggestions: Suggestions) -> some View {
-        if let existing = suggestions.existingCorrespondent, existing.id != document.correspondent?.id {
-            Button {
-                var change = DocumentChange()
-                change.set("correspondent", .int(existing.id))
-                run { document = try await store.change(document, change) }
-            } label: {
-                Label("Correspondent: \(existing.name)", systemImage: "sparkles")
-            }
+    /// One of MatPaper's suggestions: taken when the document has its value now.
+    private struct Choice: Identifiable {
+        enum Kind { case correspondent(Named), newCorrespondent(String), archiveNumber(Int64) }
+        let id: String
+        let kind: Kind
+    }
+
+    /// MatPaper's suggestions for this document – those that differ from what it had when it was opened (a taken one stays, with its check).
+    private func choices(_ suggestions: Suggestions) -> [Choice] {
+        var list: [Choice] = []
+        if let existing = suggestions.existingCorrespondent, existing.id != original.correspondent?.id {
+            list.append(Choice(id: "c\(existing.id)", kind: .correspondent(existing)))
         }
-        ForEach(suggestions.correspondents.prefix(3), id: \.self) { name in
-            Button {
-                var change = DocumentChange()
+        for name in suggestions.correspondents.prefix(3) where !Self.sameName(name, original.correspondent?.name) {
+            list.append(Choice(id: "n" + name, kind: .newCorrespondent(name)))
+        }
+        if let number = suggestions.archiveSerialNumber, number != original.archiveSerialNumber {
+            list.append(Choice(id: "a\(number)", kind: .archiveNumber(number)))
+        }
+        return list
+    }
+
+    private static func sameName(_ a: String, _ b: String?) -> Bool {
+        guard let b else { return false }
+        return a.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(b.trimmingCharacters(in: .whitespaces)) == .orderedSame
+    }
+
+    private func isTaken(_ choice: Choice) -> Bool {
+        switch choice.kind {
+        case .correspondent(let named): return document.correspondent?.id == named.id
+        case .newCorrespondent(let name): return Self.sameName(name, document.correspondent?.name)
+        case .archiveNumber(let number): return document.archiveSerialNumber == number
+        }
+    }
+
+    private func suggestionSection(_ suggestions: Suggestions) -> some View {
+        Section {
+            ForEach(choices(suggestions)) { choice in
+                suggestionRow(choice)
+            }
+        } header: {
+            Text("Suggested by MatPaper")
+        } footer: {
+            Text("A tap takes a suggestion, a second tap puts it back.")
+        }
+    }
+
+    private func suggestionRow(_ choice: Choice) -> some View {
+        let taken = isTaken(choice)
+        let (title, detail): (String, String) = {
+            switch choice.kind {
+            case .correspondent(let named):
+                return (named.name, String(localized: "Correspondent"))
+            case .newCorrespondent(let name):
+                return (name, taken ? String(localized: "New correspondent – made in MatPaper") : String(localized: "New correspondent"))
+            case .archiveNumber(let number):
+                return (me?.archiveText(number) ?? "\(number)", String(localized: "Archive number from the label"))
+            }
+        }()
+        return Button {
+            toggle(choice, taken: taken)
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if choosing == choice.id {
+                        ProgressView()
+                    } else {
+                        Image(systemName: taken ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .foregroundStyle(taken ? MatTheme.paperGreenText : Color.secondary)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title)
+                        .font(taken ? .body.weight(.semibold) : .body)
+                        .foregroundStyle(.primary)
+                    Text(verbatim: detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if taken {
+                    Text("Taken")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MatTheme.paperGreenText)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .listRowBackground(taken ? MatTheme.paperGreen.opacity(0.14) : nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(taken ? .isSelected : [])
+        .accessibilityHint(taken ? Text("Tap to put it back") : Text("Tap to take it"))
+        .accessibilityIdentifier("suggestion")
+        .sensoryFeedback(.selection, trigger: taken)
+    }
+
+    /// Takes a suggestion, or – taken already – puts the field back to what the document had when it was opened.
+    private func toggle(_ choice: Choice, taken: Bool) {
+        var change = DocumentChange()
+        switch choice.kind {
+        case .correspondent(let named):
+            change.set("correspondent", taken ? original.correspondent.map { .int($0.id) } ?? .null : .int(named.id))
+        case .newCorrespondent(let name):
+            if taken {
+                change.set("correspondent", original.correspondent.map { .int($0.id) } ?? .null)
+            } else {
                 change.set("correspondent", .string(name))
                 change.set("createNames", .bool(true))
-                run { document = try await store.change(document, change) }
-            } label: {
-                Label("New correspondent: \(name)", systemImage: "sparkles")
             }
+        case .archiveNumber(let number):
+            change.set("archiveSerialNumber", taken ? original.archiveSerialNumber.map { .int($0) } ?? .null : .int(number))
         }
-        if let number = suggestions.archiveSerialNumber, number != document.archiveSerialNumber {
-            Button {
-                var change = DocumentChange()
-                change.set("archiveSerialNumber", .int(number))
-                run { document = try await store.change(document, change) }
-            } label: {
-                Label("Archive number from the label: \(me?.archiveText(number) ?? "\(number)")", systemImage: "number")
-            }
+        guard !busy else { return }
+        choosing = choice.id
+        run {
+            defer { choosing = nil }
+            let changed = try await store.change(document, change)
+            withAnimation(.snappy) { document = changed }
         }
     }
 
@@ -499,7 +610,9 @@ struct DocumentView: View {
     private func reload() async {
         guard let api = store.api else { return }
         if let fresh = try? await api.document(document.id) {
+            let untouched = document.correspondent?.id == original.correspondent?.id && document.archiveSerialNumber == original.archiveSerialNumber
             document = fresh
+            if untouched { original = fresh }
         }
         if document.isPending, store.me?.hasInbox == true {
             suggestions = try? await api.suggestions(document.id)
