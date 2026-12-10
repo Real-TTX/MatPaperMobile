@@ -26,9 +26,8 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    // the app at the top, as the head of the menu of the PWAs: logo, name, version and the MatPaper shown
-                    MatAppHeader(logo: Image("Logo"), name: "MatPaper", lines: [AppInfo.version]
-                                 + (model.currentConnection.map { [String(localized: "Connected with \($0.name)")] } ?? []))
+                    // the app at the top, as the head of the menu of the PWAs: logo, name and version – never a server or its address (private)
+                    MatAppHeader(logo: Image("Logo"), name: "MatPaper", lines: [AppInfo.version])
                 }
 
                 Section {

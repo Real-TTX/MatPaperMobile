@@ -137,7 +137,6 @@
 
 /* settings and signing in */
 "Version %@" = "Version %@";
-"Connected with %@" = "Verbunden mit %@";
 "Connect a MatPaper" = "MatPaper verbinden";
 "Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it." = "Jedes MatPaper meldet dieses iPhone über den Browser an; dort trennt Konto → Verbundene Apps es wieder.";
 "Documents opened" = "Geöffnete Dokumente";
