@@ -2,37 +2,17 @@ import MatKit
 import SafariServices
 import SwiftUI
 
-/// At the very top of the settings, as in the menu of the PWAs: the logo and the name of the app.
-struct AppHeader: View {
-    var detail: String?
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image("Logo")
-                .resizable()
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: "MatPaper")
-                    .font(.title2.bold())
-                Text(verbatim: detail ?? AppHeader.version)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("appHeader")
-    }
-
-    static var version: String {
+/// The version of the app as the settings show it.
+enum AppInfo {
+    /// `0.1.0 (20261210.1334)`
+    static var number: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "0"
         let build = info?["CFBundleVersion"] as? String ?? "0"
-        return String(localized: "Version \(version) (\(build))")
+        return "\(version) (\(build))"
     }
+
+    static var version: String { String(localized: "Version \(number)") }
 }
 
 /// The settings: the app at the top, the MatPapers (connections) and signing in, what this iPhone keeps, the language, about.
@@ -46,7 +26,9 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    AppHeader(detail: model.currentConnection.map { String(localized: "Connected with \($0.name)") })
+                    // the app at the top, as the head of the menu of the PWAs: logo, name, version and the MatPaper shown
+                    MatAppHeader(logo: Image("Logo"), name: "MatPaper", lines: [AppInfo.version]
+                                 + (model.currentConnection.map { [String(localized: "Connected with \($0.name)")] } ?? []))
                 }
 
                 Section {
@@ -95,7 +77,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Version", value: AppHeader.version)
+                    LabeledContent("Version", value: AppInfo.number)
                     LabeledContent("Made by", value: "Matthias Schmoldt")
                 }
             }

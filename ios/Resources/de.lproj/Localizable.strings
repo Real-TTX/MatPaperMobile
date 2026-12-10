@@ -37,6 +37,7 @@
 "From" = "Von";
 "Until" = "Bis";
 "Date" = "Datum";
+"With a date" = "Mit Datum";
 "The date of the document, else the day it was added." = "Das Datum des Dokuments, sonst der Tag, an dem es hinzugefügt wurde.";
 "Reset filters" = "Filter zurücksetzen";
 "Cancel" = "Abbrechen";
@@ -135,7 +136,7 @@
 "This MatPaper is no longer connected." = "Dieses MatPaper ist nicht mehr verbunden.";
 
 /* settings and signing in */
-"Version %@ (%@)" = "Version %@ (%@)";
+"Version %@" = "Version %@";
 "Connected with %@" = "Verbunden mit %@";
 "Connect a MatPaper" = "MatPaper verbinden";
 "Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it." = "Jedes MatPaper meldet dieses iPhone über den Browser an; dort trennt Konto → Verbundene Apps es wieder.";

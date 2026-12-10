@@ -162,7 +162,8 @@ final class FilingDraftTests: XCTestCase {
 /// The queue of uploads in the app group.
 final class OutboxTests: XCTestCase {
     override func setUp() {
-        Outbox.update { $0.removeAll { $0.connectionID == "outbox-test" } }
+        // the history counts the done items of every MatPaper: the test starts without any (the tour leaves some in the simulator)
+        Outbox.update { $0.removeAll { $0.connectionID == "outbox-test" || $0.state == .done } }
     }
 
     override func tearDown() {

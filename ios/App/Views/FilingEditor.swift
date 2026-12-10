@@ -133,7 +133,7 @@ struct FilingEditor: View {
                 Section {
                     TextField("Title", text: $draft.title, axis: .vertical)
                         .accessibilityIdentifier("title")
-                    Toggle("Date", isOn: $draft.hasDate)
+                    Toggle("With a date", isOn: $draft.hasDate)
                     if draft.hasDate {
                         DatePicker("Date", selection: $draft.date, displayedComponents: .date)
                     }
