@@ -1,0 +1,14 @@
+/* the widgets (their views are in the app too) */
+"Nothing waits." = "Nichts wartet.";
+"in the inbox" = "im Eingang";
+"Not connected" = "Nicht verbunden";
+"%lld in the inbox" = "%lld im Eingang";
+"into the inbox" = "in den Eingang";
+"Opens MatPaper's document camera; the scan goes into the inbox." = "Öffnet die Dokumentenkamera von MatPaper; der Scan kommt in den Eingang.";
+"Inbox" = "Eingang";
+"Scan" = "Scannen";
+"Signed out" = "Abgemeldet";
+"Scan a document" = "Dokument scannen";
+"How many documents wait in MatPaper's inbox." = "Wie viele Dokumente im Eingang von MatPaper warten.";
+"Opens the document camera: the scan goes into MatPaper's inbox." = "Öffnet die Dokumentenkamera: Der Scan kommt in den Eingang von MatPaper.";
+"Opens MatPaper's document camera." = "Öffnet die Dokumentenkamera von MatPaper.";

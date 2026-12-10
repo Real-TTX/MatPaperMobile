@@ -1,0 +1,308 @@
+import XCTest
+
+/// Walks through MatPaper against a TEST MatPaper (`MATPAPER_SERVER` + `MATPAPER_TOKEN`, the throwaway stack with invented letters; never a real one)
+/// and keeps a screenshot of every screen in `SCREENSHOT_DIR`. The tour in light WRITES: it scans a drawn letter (`MATPAPER_FAKE_SCAN`), confirms it
+/// in the inbox and moves it into MatPaper's bin at the end. `test1SignIn` allows a new device on the test MatPaper as the test account.
+final class ScreenshotTests: XCTestCase {
+    private var environment: [String: String] { ProcessInfo.processInfo.environment }
+    private var server: String? { environment["MATPAPER_SERVER"].flatMap { $0.isEmpty ? nil : $0 } }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func launch(reset: Bool = false, appearance: String = "light", gallery: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(\(environment["SCREENSHOT_LANGUAGE"] ?? "de"))", "-AppleLocale", environment["SCREENSHOT_LOCALE"] ?? "de_DE"]
+        if reset {
+            app.launchEnvironment["MATPAPER_RESET"] = "1"
+        } else {
+            for (name, value) in environment where name.hasPrefix("MATPAPER_") {
+                app.launchEnvironment[name] = value
+            }
+        }
+        app.launchEnvironment["MATPAPER_APPEARANCE"] = appearance
+        app.launchEnvironment["MATPAPER_FAKE_SCAN"] = "1"
+        app.launchEnvironment["MATPAPER_NO_BROWSER"] = "1"
+        if gallery {
+            app.launchEnvironment["MATPAPER_WIDGET_GALLERY"] = "1"
+        }
+        app.launch()
+        return app
+    }
+
+    // MARK: - the first start
+
+    /// Welcome, the address, the code – allowed on the test MatPaper by the test (as a person would in the browser), then the documents.
+    func test1SignIn() throws {
+        guard let server else { throw XCTSkip("no test MatPaper") }
+        let app = launch(reset: true)
+        let connect = app.buttons["connectMatPaper"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "01-welcome")
+        connect.tap()
+
+        let field = app.textFields["server"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(server)
+        shot(app, "02-sign-in")
+        app.buttons["connect"].tap()
+
+        let code = app.staticTexts["userCode"]
+        XCTAssertTrue(code.waitForExistence(timeout: 15), "MatPaper answers device/start")
+        sleep(1)
+        shot(app, "03-sign-in-code")
+        try WebSignIn(base: server).allow(code: code.label)
+
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "document").firstMatch.waitForExistence(timeout: 30),
+                      "the app polls, gets its key and shows the documents")
+        sleep(2)
+        shot(app, "04-connected")
+    }
+
+    // MARK: - the tour
+
+    func test2Tour() throws {
+        try tour(appearance: "light", suffix: "", writes: true)
+    }
+
+    func test3TourDark() throws {
+        try tour(appearance: "dark", suffix: "-dark", writes: false)
+    }
+
+    private func tour(appearance: String, suffix: String, writes: Bool) throws {
+        guard server != nil else { throw XCTSkip("no test MatPaper") }
+        let app = launch(appearance: appearance)
+        let firstDocument = app.descendants(matching: .any).matching(identifier: "document").firstMatch
+        XCTAssertTrue(firstDocument.waitForExistence(timeout: 20))
+        sleep(2)
+        shot(app, "10-documents" + suffix)
+
+        // the search
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Rechnung")
+        sleep(2)
+        shot(app, "11-search" + suffix)
+        closeSearch(app)
+        sleep(1)
+
+        // the filter: a correspondent
+        app.buttons["filter"].tap()
+        XCTAssertTrue(app.navigationBars["Filter"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "12-filter" + suffix)
+        app.staticTexts["Korrespondenten"].firstMatch.tap()
+        let stadtwerke = app.buttons.matching(NSPredicate(format: "identifier == 'name' AND label CONTAINS 'Stadtwerke'")).firstMatch
+        XCTAssertTrue(stadtwerke.waitForExistence(timeout: 5))
+        stadtwerke.tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["applyFilter"].tap()
+        sleep(2)
+        shot(app, "13-filtered" + suffix)
+        app.buttons["Filter Stadtwerke Musterstadt entfernen"].firstMatch.tap()
+        sleep(1)
+
+        // a document: its page, the file in QuickLook, the editor
+        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.typeText("Stromabrechnung")
+        let strom = app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Stromabrechnung'")).firstMatch
+        XCTAssertTrue(strom.waitForExistence(timeout: 10))
+        strom.tap()
+        XCTAssertTrue(app.buttons["openFile"].waitForExistence(timeout: 10))
+        sleep(2)
+        shot(app, "14-document" + suffix)
+        app.swipeUp()
+        sleep(1)
+        shot(app, "14b-document-details" + suffix)
+        app.swipeDown()
+        app.buttons["openFile"].tap()
+        sleep(4)
+        let done = [app.buttons["Fertig"], app.buttons["Schließen"], app.buttons["Done"], app.buttons["Close"]].map(\.firstMatch).first { $0.exists } ?? app.buttons["Fertig"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 15), "QuickLook shows the PDF")
+        sleep(2)
+        shot(app, "15-quicklook" + suffix)
+        done.tap()
+        XCTAssertTrue(app.buttons["edit"].waitForExistence(timeout: 5))
+        app.buttons["edit"].tap()
+        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "16-edit" + suffix)
+        app.buttons["Abbrechen"].firstMatch.tap()
+        sleep(1)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        closeSearch(app)
+        sleep(1)
+
+        // the inbox and one of its documents with MatPaper's suggestions
+        tab(app, "Eingang")
+        let waiting = app.descendants(matching: .any).matching(identifier: "inboxDocument").firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "20-inbox" + suffix)
+        waiting.tap()
+        XCTAssertTrue(app.buttons["confirm"].waitForExistence(timeout: 10))
+        sleep(2)
+        shot(app, "21-inbox-document" + suffix)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // scanning
+        tab(app, "Scannen")
+        XCTAssertTrue(app.buttons["scan"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "30-scan" + suffix)
+        app.buttons["scan"].tap()
+        XCTAssertTrue(app.buttons["upload"].waitForExistence(timeout: 10))
+        let title = app.descendants(matching: .any).matching(identifier: "uploadTitle").firstMatch
+        // the title Vision read on the device from the first page
+        expectation(for: NSPredicate(format: "value CONTAINS 'Grünfink'"), evaluatedWith: title)
+        waitForExpectations(timeout: 15)
+        sleep(1)
+        shot(app, "31-upload" + suffix)
+
+        if writes {
+            app.buttons["upload"].tap()
+            let row = app.descendants(matching: .any).matching(identifier: "outboxItem").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            let inInbox = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Im Eingang'")).firstMatch
+            XCTAssertTrue(inInbox.waitForExistence(timeout: 60), "the background session uploaded it")
+            sleep(1)
+            shot(app, "32-queue" + suffix)
+
+            // confirmed in the inbox: a correspondent from the list, then into the archive
+            tab(app, "Eingang")
+            let scanned = app.buttons.matching(NSPredicate(format: "identifier == 'inboxDocument' AND label CONTAINS 'Grünfink'")).firstMatch
+            for _ in 0..<10 where !scanned.exists {
+                app.swipeDown()
+                sleep(2)
+            }
+            XCTAssertTrue(scanned.waitForExistence(timeout: 20))
+            scanned.tap()
+            let confirm = app.buttons["confirm"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+            for _ in 0..<30 where !confirm.isEnabled {
+                sleep(1)
+                app.swipeDown()
+            }
+            confirm.tap()
+            XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 5))
+            sleep(1)
+            shot(app, "33-confirm" + suffix)
+            app.buttons["save"].tap()
+            sleep(2)
+
+            // and away into MatPaper's bin: the test MatPaper stays as it was
+            tab(app, "Dokumente")
+            let filed = app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Grünfink'")).firstMatch
+            XCTAssertTrue(filed.waitForExistence(timeout: 15), "the confirmed scan is in the archive")
+            filed.tap()
+            XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 10))
+            app.buttons["more"].tap()
+            app.buttons["delete"].tap()
+            let bin = app.buttons["In den Papierkorb"].firstMatch
+            XCTAssertTrue(bin.waitForExistence(timeout: 5))
+            bin.tap()
+            sleep(2)
+        } else {
+            app.buttons["Abbrechen"].firstMatch.tap()
+        }
+
+        // the settings: the app at the very top
+        tab(app, "Einstellungen")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "appHeader").firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "40-settings" + suffix)
+        app.descendants(matching: .any).matching(identifier: "connection").firstMatch.tap()
+        sleep(2)
+        shot(app, "41-connection" + suffix)
+    }
+
+    /// The widgets in their sizes (the gallery of the app: the simulator cannot place widgets by script).
+    func test4Widgets() throws {
+        for (appearance, suffix) in [("light", ""), ("dark", "-dark")] {
+            let app = launch(appearance: appearance, gallery: true)
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "widgetGallery").firstMatch.waitForExistence(timeout: 10))
+            sleep(1)
+            shot(app, "50-widgets" + suffix)
+            app.terminate()
+        }
+    }
+
+    // MARK: - helpers
+
+    /// The search ends with "Abbrechen" (iOS 18) or the X beside the field (iOS 26).
+    private func closeSearch(_ app: XCUIApplication) {
+        for label in ["Abbrechen", "Schließen", "Close", "Cancel"] where app.buttons[label].firstMatch.exists {
+            app.buttons[label].firstMatch.tap()
+            return
+        }
+        let field = app.searchFields.firstMatch.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.maxX + 40, dy: field.midY)).tap()
+    }
+
+    private func tab(_ app: XCUIApplication, _ label: String) {
+        let button = app.tabBars.buttons[label].firstMatch.exists ? app.tabBars.buttons[label].firstMatch : app.buttons[label].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "the tab \(label)")
+        button.tap()
+        sleep(1)
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let screenshot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let dir = environment["SCREENSHOT_DIR"], !dir.isEmpty {
+            try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+    }
+}
+
+/// What a person does in the browser of the TEST MatPaper: sign in as the test account and allow the device with its code.
+private struct WebSignIn {
+    let base: String
+    let user = "admin@example.com"
+    let password = "Start12345"
+
+    func allow(code: String) throws {
+        let session = URLSession(configuration: .ephemeral)
+        try post(session, "/Account/Login", ["Input.Username": user, "Input.Password": password])
+        let path = "/Account/Apps/Link?code=\(code.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? code)"
+        try post(session, path, ["Code": code], handler: "Allow")
+    }
+
+    private func post(_ session: URLSession, _ path: String, _ fields: [String: String], handler: String? = nil) throws {
+        let page = try load(session, URLRequest(url: URL(string: base + path)!))
+        guard let range = page.range(of: #"name="__RequestVerificationToken"[^>]*value="([^"]+)""#, options: .regularExpression) else {
+            throw NSError(domain: "WebSignIn", code: 1, userInfo: [NSLocalizedDescriptionKey: "no form on \(path)"])
+        }
+        let match = String(page[range])
+        let token = match.components(separatedBy: "value=\"").last?.dropLast() ?? ""
+        var all = fields
+        all["__RequestVerificationToken"] = String(token)
+        let target = handler.map { path + (path.contains("?") ? "&" : "?") + "handler=\($0)" } ?? path
+        var request = URLRequest(url: URL(string: base + target)!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        request.httpBody = all.map { "\($0.key.addingPercentEncoding(withAllowedCharacters: allowed)!)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed)!)" }
+            .joined(separator: "&").data(using: .utf8)
+        _ = try load(session, request)
+    }
+
+    private func load(_ session: URLSession, _ request: URLRequest) throws -> String {
+        var result: Result<String, Error> = .success("")
+        let done = DispatchSemaphore(value: 0)
+        session.dataTask(with: request) { data, _, error in
+            result = error.map { .failure($0) } ?? .success(String(decoding: data ?? Data(), as: UTF8.self))
+            done.signal()
+        }.resume()
+        done.wait()
+        return try result.get()
+    }
+}

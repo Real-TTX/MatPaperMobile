@@ -1,0 +1,12 @@
+/* MatPaper's share extension – German ("du"). */
+"Open MatPaper and connect it to your MatPaper first." = "Öffne zuerst die App MatPaper und verbinde sie mit deinem MatPaper.";
+"There is no PDF or picture to upload." = "Hier ist kein PDF und kein Bild zum Hochladen.";
+"Sign in to this MatPaper again in the app." = "Melde dich in der App neu bei diesem MatPaper an.";
+"Sign in to this MatPaper again." = "Melde dich bei diesem MatPaper neu an.";
+"MatPaper" = "MatPaper";
+"Title" = "Titel";
+"Keep this open until everything is uploaded." = "Lass das offen, bis alles hochgeladen ist.";
+"%lld in the inbox" = "%lld im Eingang";
+"Cancel" = "Abbrechen";
+"Upload" = "Hochladen";
+"Done" = "Fertig";

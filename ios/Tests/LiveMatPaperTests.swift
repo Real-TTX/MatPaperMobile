@@ -1,0 +1,146 @@
+import MatKit
+import XCTest
+@testable import MatPaper
+
+/// The app's calls against a real TEST MatPaper (`MATPAPER_SERVER` + `MATPAPER_TOKEN`, the key of a device sign-in of admin@example.com –
+/// `node scripts/matpaper-test-token.mjs`; build.sh hands both to the tests). Skipped without them. It uploads a drawn letter, files it, ignores
+/// another and moves both into MatPaper's bin at the end – never a real document.
+@MainActor
+final class LiveMatPaperTests: XCTestCase {
+    private var store: PaperStore!
+
+    override func setUp() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["MATPAPER_SERVER"].flatMap({ $0.isEmpty ? nil : MatServer.normalize($0) }),
+              let token = environment["MATPAPER_TOKEN"], !token.isEmpty else {
+            throw XCTSkip("no test MatPaper")
+        }
+        Connections.setToken(token, for: "live-matpaper")
+        store = PaperStore(connection: Connection(id: "live-matpaper", name: "Test", server: server.absoluteString, accountName: nil))
+    }
+
+    override func tearDown() async throws {
+        store?.forget()
+        AppGroup.keychain.delete("token.live-matpaper")
+    }
+
+    func testTheStoreLoadsWhatTheKeySees() async throws {
+        await store.refresh()
+        XCTAssertEqual(store.status, .idle)
+        let me = try XCTUnwrap(store.me)
+        XCTAssertTrue(me.canFile, "a device key may write")
+        XCTAssertTrue(me.has(.webView))
+        XCTAssertFalse(store.recent.isEmpty, "the test MatPaper has sample letters")
+        XCTAssertFalse(store.correspondents.isEmpty)
+        XCTAssertFalse(store.storageLocations.isEmpty)
+        XCTAssertTrue(ConnectionFeatures.takesTitle("live-matpaper"))
+
+        // the search of the list, the thumbnail, the file kept for offline
+        let query = DocumentQuery(store: store)
+        query.filter.text = "Stromabrechnung"
+        await query.reload()
+        let strom = try XCTUnwrap(query.items.first)
+        XCTAssertTrue(strom.title.contains("Strom"))
+        let image = await Thumbnails.image(strom, store: store)
+        XCTAssertNotNil(image, "MatPaper draws the first page")
+        let file = try await FileCache.file(of: strom, store: store)
+        XCTAssertEqual(String(decoding: try Data(contentsOf: file).prefix(5), as: UTF8.self), "%PDF-")
+        XCTAssertNotNil(FileCache.cached(strom, connection: store.connection.id))
+        let text = try await XCTUnwrap(store.api).text(strom.id)
+        XCTAssertTrue(text.contains("Stadtwerke"))
+    }
+
+    func testAScanGoesIntoTheInboxIsFiledAndDeleted() async throws {
+        await store.refresh()
+        let api = try XCTUnwrap(store.api)
+        let marker = "Test-Scan \(Int(Date().timeIntervalSince1970))"
+
+        // the scan as the app makes it: drawn pages → PDF → the body of the queue → POST /documents
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("\(marker).pdf")
+        #if DEBUG
+        try ScanPDF.make(FakeScan.pages().images, to: pdf)
+        #endif
+        let item = try Outbox.add(file: pdf, fileName: "\(marker).pdf", connectionID: store.connection.id, title: marker, move: true)
+        defer { Outbox.remove(item.id) }
+        let body = try Outbox.writeBody(of: item, sendTitle: true)
+        let (data, response) = try await PaperAPI.session.upload(for: api.uploadRequest(contentType: body.contentType), fromFile: body.url)
+        let outcome = try XCTUnwrap(Outbox.outcome(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data))
+        XCTAssertEqual(outcome.state, .done, outcome.message ?? "")
+        XCTAssertEqual(outcome.result, "created")
+        let id = try XCTUnwrap(outcome.documentID)
+
+        // in the inbox with its title, once MatPaper has read it
+        var document = try await api.document(id)
+        for _ in 0..<60 where document.isReading {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            document = try await api.document(id)
+        }
+        XCTAssertTrue(document.isPending)
+        XCTAssertEqual(document.title, marker)
+        await store.refreshInbox()
+        XCTAssertTrue(store.inbox.contains { $0.id == id })
+        _ = try await api.suggestions(id)
+
+        // the filing: a new correspondent and tag, a date – then confirmed into the default location
+        var draft = FilingDraft(document)
+        draft.correspondent = [.new("Gartenbau Grünfink")]
+        draft.tags = [.new("Garten")]
+        draft.hasDate = true
+        draft.date = try XCTUnwrap(PaperDate.day("2026-12-01"))
+        let location = store.storageLocations.first { $0.isDefault == true }?.id
+        document = try await store.confirm(document, draft.change(against: document), location: location)
+        XCTAssertEqual(document.review, "reviewed")
+        XCTAssertEqual(document.correspondent?.name, "Gartenbau Grünfink")
+        XCTAssertEqual(document.tagList.map(\.name), ["Garten"])
+        XCTAssertEqual(document.date, "2026-12-01")
+        XCTAssertNotNil(document.storageLocation)
+        XCTAssertFalse(store.inbox.contains { $0.id == id })
+        XCTAssertTrue(store.correspondents.contains { $0.name == "Gartenbau Grünfink" }, "the names load again after createNames")
+
+        // a title only
+        var change = DocumentChange()
+        change.set("title", .string(marker + " (geändert)"))
+        document = try await store.change(document, change)
+        XCTAssertEqual(document.title, marker + " (geändert)")
+
+        // into MatPaper's bin; back and away again
+        try await store.delete(document, block: false)
+        let restored = try await store.restore(document)
+        XCTAssertNotEqual(restored.deleted, true)
+        try await store.delete(restored, block: false)
+        XCTAssertFalse(store.recent.contains { $0.id == id })
+    }
+
+    func testIgnoredAndBackIntoTheInbox() async throws {
+        await store.refresh()
+        let api = try XCTUnwrap(store.api)
+        let marker = "Test-Ignorieren \(Int(Date().timeIntervalSince1970))"
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("ignore.pdf")
+        #if DEBUG
+        try ScanPDF.make([FakeScan.pages().images[1]], to: pdf)
+        #endif
+        let item = try Outbox.add(file: pdf, fileName: "\(marker).pdf", connectionID: store.connection.id, title: marker, move: true)
+        defer { Outbox.remove(item.id) }
+        let body = try Outbox.writeBody(of: item, sendTitle: true)
+        let (data, response) = try await PaperAPI.session.upload(for: api.uploadRequest(contentType: body.contentType), fromFile: body.url)
+        let id = try XCTUnwrap(Outbox.outcome(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)?.documentID)
+        var document = try await api.document(id)
+        for _ in 0..<60 where document.isReading {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            document = try await api.document(id)
+        }
+
+        // a file that still waits in the staging area cannot be ignored (MatPaper: 409) – the message is MatPaper's
+        do {
+            try await store.ignore(document)
+            XCTAssertTrue(store.ignored.contains { $0.id == id })
+            try await store.backToInbox(document)
+            XCTAssertTrue(store.inbox.contains { $0.id == id })
+        } catch let error as MatAPIError {
+            XCTAssertEqual(error.status, 409)
+            XCTAssertFalse(error.message.isEmpty)
+        }
+        try await store.delete(document, block: false)
+        XCTAssertFalse(store.inbox.contains { $0.id == id })
+    }
+}

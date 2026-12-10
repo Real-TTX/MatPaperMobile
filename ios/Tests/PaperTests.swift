@@ -1,0 +1,310 @@
+import MatKit
+import PDFKit
+import XCTest
+@testable import MatPaper
+
+/// The contract with MatPaper (docs/API.md of MatPaper): what the app reads and what it sends.
+final class PaperAPITests: XCTestCase {
+    /// The example of `GET /documents` in MatPaper's docs/API.md.
+    static let documentJSON = """
+    { "id": 412, "title": "Stromabrechnung 2025", "date": "2025-03-14", "added": "2025-03-16T08:12:44Z", "modified": "2025-03-17T19:02:10Z",
+      "correspondent": { "id": 7, "name": "Stadtwerke" }, "documentType": { "id": 1, "name": "Rechnung" }, "project": null,
+      "tags": [ { "id": 3, "name": "Finanzamt", "color": "#c0392b" } ], "review": "reviewed", "archiveSerialNumber": 117,
+      "fileName": "stadtwerke-2025.pdf", "contentType": "application/pdf", "fileSize": 182231, "pageCount": 2, "contentHash": "9f2c",
+      "invoice": { "number": "2025-0815", "net": 100.00, "tax": 19.00, "gross": 119.00, "currency": "EUR", "dueDate": "2025-03-28",
+                   "fromEInvoice": true, "hasXml": false, "sellerVatId": "DE123456789", "sellerIban": null, "buyerName": null, "buyerReference": null },
+      "processing": "done", "storageLocation": { "id": 1, "name": "NAS Archiv" }, "owner": { "id": 2, "name": "Alice" },
+      "isCommon": false, "canEdit": true, "isOwner": true, "deleted": false }
+    """
+
+    func testADocumentOfTheDocsIsReadWithEveryField() throws {
+        let document = try JSONDecoder().decode(PaperDocument.self, from: Data(Self.documentJSON.utf8))
+        XCTAssertEqual(document.id, 412)
+        XCTAssertEqual(document.correspondent?.name, "Stadtwerke")
+        XCTAssertEqual(document.tagList.first?.color, "#c0392b")
+        XCTAssertEqual(document.invoice?.gross, Decimal(string: "119"))
+        XCTAssertEqual(document.invoice?.currency, "EUR")
+        XCTAssertEqual(document.archiveSerialNumber, 117)
+        XCTAssertEqual(document.storageLocation?.name, "NAS Archiv")
+        XCTAssertTrue(document.isPDF)
+        XCTAssertFalse(document.isPending)
+        XCTAssertEqual(document.day.map(PaperDate.text), "2025-03-14")
+    }
+
+    func testAnOlderMatPaperWithoutTheNewFieldsIsReadToo() throws {
+        let old = #"{ "id": 5, "title": "Alt", "review": "pending", "tags": [] }"#
+        let document = try JSONDecoder().decode(PaperDocument.self, from: Data(old.utf8))
+        XCTAssertTrue(document.isPending)
+        XCTAssertNil(document.processing)
+        XCTAssertTrue(document.editable, "an older MatPaper says nothing: the server decides")
+        XCTAssertFalse(document.isReading)
+    }
+
+    func testMeSaysWhatTheKeyMayDo() throws {
+        let json = """
+        { "id": 2, "username": "alice", "displayName": "Alice", "role": "User", "isAdmin": false, "canWrite": true, "keyName": "MatPaper (iOS) · iPhone",
+          "features": ["filing", "delete", "thumbnail", "inbox", "upload-filing", "web-view"],
+          "archiveNumbers": { "enabled": true, "format": "ASN 00000", "prefix": "ASN", "digits": 5 } }
+        """
+        var me = try JSONDecoder().decode(PaperMe.self, from: Data(json.utf8))
+        XCTAssertTrue(me.canFile)
+        XCTAssertTrue(me.canDelete)
+        XCTAssertFalse(me.canBlock)
+        XCTAssertFalse(me.canShare)
+        XCTAssertTrue(me.has(.uploadFiling))
+        XCTAssertEqual(me.archiveText(117), "ASN 00117")
+        XCTAssertEqual(me.name, "Alice")
+
+        // a key that may only read files nothing, whatever the features say
+        let readOnly = json.replacingOccurrences(of: "\"canWrite\": true", with: "\"canWrite\": false")
+        me = try JSONDecoder().decode(PaperMe.self, from: Data(readOnly.utf8))
+        XCTAssertFalse(me.canFile)
+        XCTAssertFalse(me.canDelete)
+
+        // an older MatPaper: no features, read-only here
+        let older = try JSONDecoder().decode(PaperMe.self, from: Data(#"{ "id": 1, "username": "a", "canWrite": true }"#.utf8))
+        XCTAssertFalse(older.canFile)
+        XCTAssertFalse(older.hasInbox)
+    }
+
+    func testTheFilterAsksByIdsAndSendsOnlyWhatIsSet() {
+        XCTAssertEqual(DocumentFilter().query(review: "archive", web: true).map(\.description), ["view=web", "review=archive"])
+
+        var filter = DocumentFilter()
+        filter.text = "  Strom  "
+        filter.correspondents = [Named(id: 7, name: "Stadtwerke"), Named(id: 9, name: "Müller, Hans")]
+        filter.type = Named(id: 1, name: "Rechnung")
+        filter.tags = [Named(id: 3, name: "Finanzamt"), Named(id: 4, name: "Haus")]
+        filter.allTags = true
+        filter.project = Named(id: 2, name: "Haus")
+        filter.from = PaperDate.day("2025-01-01")
+        filter.to = PaperDate.day("2025-12-31")
+        filter.sort = .amountDesc
+        let query = filter.query(review: "pending", web: false).map(\.description)
+        XCTAssertEqual(query, ["review=pending", "q=Strom", "correspondent=7", "correspondent=9", "type=1", "tag=3", "tag=4", "tagMatch=all",
+                               "project=2", "from=2025-01-01", "to=2025-12-31", "sort=amount_desc"])
+        XCTAssertEqual(filter.activeCount, 5)
+    }
+
+    func testPaperDaysAreTheDaysTheyName() {
+        let day = PaperDate.day("2026-12-10")
+        XCTAssertNotNil(day)
+        XCTAssertEqual(day.map(PaperDate.text), "2026-12-10")
+        XCTAssertEqual(PaperDate.day("2026-12-10T08:00:00Z").map(PaperDate.text), "2026-12-10")
+        XCTAssertNil(PaperDate.day("bald"))
+    }
+
+    func testTheRefusalsOfMatPaperAreItsMessages() {
+        let error = MatAPIError.from(status: 409, data: Data(#"{"errors": {"review": "Es ist kein Speicherort eingerichtet."}}"#.utf8))
+        XCTAssertEqual(error.message, "Es ist kein Speicherort eingerichtet.")
+        XCTAssertEqual(error.field, "review")
+    }
+}
+
+/// The draft of the filing: one `PATCH` with only what changed.
+final class FilingDraftTests: XCTestCase {
+    private func document() throws -> PaperDocument {
+        try JSONDecoder().decode(PaperDocument.self, from: Data(PaperAPITests.documentJSON.utf8))
+    }
+
+    func testNothingChangedSendsNothing() throws {
+        let document = try document()
+        XCTAssertTrue(FilingDraft(document).change(against: document).isEmpty)
+    }
+
+    func testEveryFieldThatChangedAndOnlyThose() throws {
+        let document = try document()
+        var draft = FilingDraft(document)
+        draft.title = "  Strom 2025 "
+        draft.hasDate = false
+        draft.correspondent = [.new("Stadtwerke Köln")]
+        draft.type = []
+        draft.project = [.existing(Named(id: 4, name: "Haus"))]
+        draft.tags = [.existing(Named(id: 5, name: "Haus")), .new("Steuer 2025")]
+        draft.archiveNumber = "ASN 00118"
+        let fields = draft.change(against: document).fields
+        XCTAssertEqual(fields["title"], .string("Strom 2025"))
+        XCTAssertEqual(fields["date"], .null)
+        XCTAssertEqual(fields["correspondent"], .string("Stadtwerke Köln"))
+        XCTAssertEqual(fields["type"], .null)
+        XCTAssertEqual(fields["project"], .int(4))
+        XCTAssertEqual(fields["addTags"], .array([.int(5), .string("Steuer 2025")]))
+        XCTAssertEqual(fields["removeTags"], .array([.int(3)]))
+        XCTAssertEqual(fields["archiveSerialNumber"], .int(118))
+        XCTAssertEqual(fields["createNames"], .bool(true))
+        XCTAssertEqual(fields.count, 9)
+    }
+
+    func testANewDateAndNoArchiveNumber() throws {
+        let document = try document()
+        var draft = FilingDraft(document)
+        draft.date = try XCTUnwrap(PaperDate.day("2025-04-01"))
+        draft.archiveNumber = ""
+        let fields = draft.change(against: document).fields
+        XCTAssertEqual(fields["date"], .string("2025-04-01"))
+        XCTAssertEqual(fields["archiveSerialNumber"], .null)
+        XCTAssertNil(fields["createNames"])
+    }
+
+    func testAnArchiveNumberMustBeAWholeNumberFromOne() throws {
+        var draft = FilingDraft(try document())
+        draft.archiveNumber = "abc"
+        XCTAssertFalse(draft.isValid)
+        draft.archiveNumber = "0"
+        XCTAssertFalse(draft.isValid)
+        draft.archiveNumber = " 42 "
+        XCTAssertTrue(draft.isValid)
+        draft.title = "   "
+        XCTAssertFalse(draft.isValid)
+    }
+}
+
+/// The queue of uploads in the app group.
+final class OutboxTests: XCTestCase {
+    override func setUp() {
+        Outbox.update { $0.removeAll { $0.connectionID == "outbox-test" } }
+    }
+
+    override func tearDown() {
+        for item in Outbox.items() where item.connectionID == "outbox-test" {
+            Outbox.remove(item.id)
+        }
+    }
+
+    func testMatPapersAnswersBecomeTheStateOfAnItem() {
+        let created = Outbox.outcome(status: 201, data: Data(#"{"documents": [{"name": "a.pdf", "status": "created", "id": 913}], "failed": []}"#.utf8))
+        XCTAssertEqual(created?.state, .done)
+        XCTAssertEqual(created?.result, "created")
+        XCTAssertEqual(created?.documentID, 913)
+
+        let duplicate = Outbox.outcome(status: 200, data: Data(#"{"documents": [{"name": "a.pdf", "status": "duplicate", "id": 7}], "failed": []}"#.utf8))
+        XCTAssertEqual(duplicate?.result, "duplicate")
+
+        let refused = Outbox.outcome(status: 400, data: Data(#"{"errors": {"file": "Diese Datei kann MatPaper nicht lesen."}}"#.utf8))
+        XCTAssertEqual(refused?.state, .failed)
+        XCTAssertEqual(refused?.message, "Diese Datei kann MatPaper nicht lesen.")
+
+        let nothing = Outbox.outcome(status: 200, data: Data(#"{"documents": [], "failed": ["kaputt.pdf"]}"#.utf8))
+        XCTAssertEqual(nothing?.state, .failed)
+
+        XCTAssertNil(Outbox.outcome(status: 503, data: Data()), "later again")
+        XCTAssertNil(Outbox.outcome(status: 429, data: Data()))
+    }
+
+    func testAFileGoesIntoTheQueueWithItsBodyAndLeavesItWhenDone() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("brief.pdf")
+        try Data("%PDF-1.4 test".utf8).write(to: source)
+        let item = try Outbox.add(file: source, fileName: "Brief.pdf", connectionID: "outbox-test", title: "Brief vom Amt", move: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path), "moved into the outbox")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: Outbox.file(of: item).path))
+        XCTAssertEqual(item.contentType, "application/pdf")
+        XCTAssertEqual(item.bytes, 13)
+        XCTAssertEqual(Outbox.items().first { $0.id == item.id }?.state, .waiting)
+
+        let body = try Outbox.writeBody(of: item, sendTitle: true)
+        let text = String(decoding: try Data(contentsOf: body.url), as: UTF8.self)
+        XCTAssertTrue(body.contentType.hasPrefix("multipart/form-data; boundary="))
+        XCTAssertTrue(text.contains("name=\"title\"\r\n\r\nBrief vom Amt\r\n"))
+        XCTAssertTrue(text.contains("name=\"file\"; filename=\"Brief.pdf\""))
+        XCTAssertTrue(text.contains("%PDF-1.4 test"))
+
+        let withoutTitle = String(decoding: try Data(contentsOf: try Outbox.writeBody(of: item, sendTitle: false).url), as: UTF8.self)
+        XCTAssertFalse(withoutTitle.contains("name=\"title\""), "an older MatPaper gets no title")
+
+        Outbox.set(item.id) {
+            $0.state = .done
+            $0.documentID = 99
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Outbox.file(of: item).path), "a done item keeps no file")
+        XCTAssertEqual(Outbox.items().first { $0.id == item.id }?.documentID, 99)
+        Outbox.remove(item.id)
+        XCTAssertNil(Outbox.items().first { $0.id == item.id })
+    }
+
+    func testOnlyTheNewestDoneItemsStay() throws {
+        Outbox.update { list in
+            for index in 0..<(Outbox.keepDone + 5) {
+                var item = OutboxItem(id: "done-\(index)", connectionID: "outbox-test", fileName: "\(index).pdf", contentType: "application/pdf",
+                                      title: nil, created: Date(timeIntervalSince1970: TimeInterval(index)))
+                item.state = .done
+                list.append(item)
+            }
+        }
+        let done = Outbox.items().filter { $0.connectionID == "outbox-test" }
+        XCTAssertEqual(done.count, Outbox.keepDone)
+        XCTAssertNil(done.first { $0.id == "done-0" }, "the oldest went")
+    }
+
+    func testAScanIsNamedByItsTime() {
+        let date = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: .current, year: 2026, month: 12, day: 10, hour: 14, minute: 32))!
+        XCTAssertEqual(Outbox.scanName(date), "Scan 2026-12-10 14.32.pdf")
+    }
+}
+
+/// The title read on the device and the PDF of a scan.
+final class ScanTests: XCTestCase {
+    func testTheTallestLineAtTheTopIsTheTitle() {
+        let lines: [(text: String, height: CGFloat, top: CGFloat)] = [
+            ("Stadtwerke Musterstadt", 0.03, 0.05),
+            ("Jahresabrechnung Strom 2026", 0.045, 0.15),
+            ("14.11.2026", 0.06, 0.1),
+            ("info@stadtwerke.example", 0.05, 0.02),
+            ("Seite 1 von 2 und noch sehr viel mehr Text der viel zu lang für einen Titel ist und weiter geht", 0.05, 0.2),
+            ("Gesamtbetrag 412,80 €", 0.08, 0.8),
+        ]
+        XCTAssertEqual(TitleSuggestion.pick(lines), "Jahresabrechnung Strom 2026")
+        XCTAssertNil(TitleSuggestion.pick([("12.03.2026", 0.05, 0.1)]))
+    }
+
+    func testVisionReadsTheTitleOfADrawnPage() async throws {
+        #if DEBUG
+        let pages = FakeScan.pages()
+        let title = await TitleSuggestion.suggest(from: pages.images[0])
+        XCTAssertEqual(title, "Gartenbau Grünfink")
+        #endif
+    }
+
+    func testPagesBecomeOnePDFOfSmallPages() throws {
+        #if DEBUG
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("scan-test.pdf")
+        try ScanPDF.make(FakeScan.pages().images, to: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(pdf.pageCount, 2)
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64)
+        XCTAssertLessThan(size, 1_500_000)
+        try? FileManager.default.removeItem(at: url)
+        #endif
+    }
+}
+
+/// The list offline: the newest documents kept, filtered on the device.
+final class OfflineFilterTests: XCTestCase {
+    private func doc(_ id: Int64, _ title: String, correspondent: Named? = nil, tags: [Named] = [], date: String? = nil) -> PaperDocument {
+        PaperDocument(id: id, title: title, date: date, correspondent: correspondent, tags: tags, review: "reviewed")
+    }
+
+    func testTextCorrespondentTagsAndDays() {
+        let stadtwerke = Named(id: 1, name: "Stadtwerke")
+        let haus = Named(id: 3, name: "Haus")
+        let auto = Named(id: 4, name: "Auto")
+        let documents = [
+            doc(1, "Stromabrechnung 2026", correspondent: stadtwerke, tags: [haus], date: "2026-11-14"),
+            doc(2, "Inspektion", tags: [auto], date: "2026-10-02"),
+            doc(3, "Mietvertrag", tags: [haus, auto], date: "2024-03-01"),
+        ]
+        var filter = DocumentFilter()
+        filter.text = "strom stadtwerke"
+        XCTAssertEqual(DocumentQuery.filtered(documents, filter).map(\.id), [1])
+
+        filter = DocumentFilter()
+        filter.tags = [haus, auto]
+        XCTAssertEqual(DocumentQuery.filtered(documents, filter).map(\.id), [1, 2, 3])
+        filter.allTags = true
+        XCTAssertEqual(DocumentQuery.filtered(documents, filter).map(\.id), [3])
+
+        filter = DocumentFilter()
+        filter.from = PaperDate.day("2026-01-01")
+        filter.to = PaperDate.day("2026-10-02")
+        XCTAssertEqual(DocumentQuery.filtered(documents, filter).map(\.id), [2])
+    }
+}

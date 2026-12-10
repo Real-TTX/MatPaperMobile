@@ -1,0 +1,184 @@
+/* MatPaper – the German texts of the app (English is the language of the code). "du", as MatPaper. */
+
+/* tabs and lists */
+"Documents" = "Dokumente";
+"Inbox" = "Eingang";
+"Scan" = "Scannen";
+"Settings" = "Einstellungen";
+"Offline" = "Offline";
+"Offline – as of %@" = "Offline – Stand %@";
+"Signed out of this MatPaper – sign in again in the settings." = "Von diesem MatPaper abgemeldet – melde dich in den Einstellungen neu an.";
+"Reading the text …" = "Text wird gelesen …";
+"In the inbox" = "Im Eingang";
+"No documents yet" = "Noch keine Dokumente";
+"Scan a letter or upload a file: it lands in the inbox first." = "Scanne einen Brief oder lade eine Datei hoch: Sie landet zuerst im Eingang.";
+"Title, text or archive number" = "Titel, Text oder Archivnummer";
+"Filter" = "Filter";
+"Order" = "Sortierung";
+"Newest added" = "Zuletzt hinzugefügt";
+"Date, newest first" = "Datum, neueste zuerst";
+"Date, oldest first" = "Datum, älteste zuerst";
+"Title" = "Titel";
+"Amount, highest first" = "Betrag, höchster zuerst";
+"Amount, lowest first" = "Betrag, niedrigster zuerst";
+"Archive number" = "Archivnummer";
+"Not available" = "Nicht verfügbar";
+"Remove filter %@" = "Filter %@ entfernen";
+"from %@" = "ab %@";
+"until %@" = "bis %@";
+
+/* the filter */
+"Correspondents" = "Korrespondenten";
+"Correspondent" = "Korrespondent";
+"Document type" = "Dokumenttyp";
+"Tags" = "Schlagwörter";
+"Every tag must be there" = "Alle Schlagwörter müssen vorkommen";
+"Project" = "Projekt";
+"From" = "Von";
+"Until" = "Bis";
+"Date" = "Datum";
+"The date of the document, else the day it was added." = "Das Datum des Dokuments, sonst der Tag, an dem es hinzugefügt wurde.";
+"Reset filters" = "Filter zurücksetzen";
+"Cancel" = "Abbrechen";
+"Show" = "Anzeigen";
+"None" = "Keins";
+"Create “%@”" = "„%@“ anlegen";
+"new" = "neu";
+"Search" = "Suchen";
+
+/* a document */
+"Open the document" = "Dokument öffnen";
+"Filing" = "Ablage";
+"Invoice" = "Rechnung";
+"Amount" = "Betrag";
+"Net" = "Netto";
+"Tax" = "Steuer";
+"Invoice number" = "Rechnungsnummer";
+"Due" = "Fällig";
+"From the e-invoice data" = "Aus den Daten der E-Rechnung";
+"Will be filed in" = "Wird abgelegt in";
+"Storage location" = "Speicherort";
+"Owner" = "Besitzer";
+"Common area" = "Gemeinsamer Bereich";
+"Everybody sees it" = "Für alle sichtbar";
+"Added" = "Hinzugefügt";
+"File" = "Datei";
+"Size" = "Größe";
+"Recognised text" = "Erkannter Text";
+"No text was recognised." = "Es wurde kein Text erkannt.";
+"Details" = "Details";
+"Edit" = "Bearbeiten";
+"More" = "Mehr";
+"Share the original" = "Original teilen";
+"Share a link (30 days)" = "Link teilen (30 Tage)";
+"Analyse again" = "Neu analysieren";
+"Analyse again?" = "Neu analysieren?";
+"Fill the empty fields" = "Leere Felder füllen";
+"Read everything anew" = "Alles neu lesen";
+"MatPaper reads the type, correspondent, date and invoice number again from the text or the e-invoice data." = "MatPaper liest Typ, Korrespondent, Datum und Rechnungsnummer noch einmal aus dem Text oder den Daten der E-Rechnung.";
+"Delete" = "Löschen";
+"Delete “%@”?" = "„%@“ löschen?";
+"Move to the bin" = "In den Papierkorb";
+"Delete and block" = "Löschen und sperren";
+"It goes into MatPaper's bin." = "Es kommt in den Papierkorb von MatPaper.";
+"It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again." = "Es kommt in den Papierkorb von MatPaper. „Löschen und sperren“ verhindert außerdem, dass ein Import dieselbe Datei wieder hereinholt.";
+"This document was not opened on this iPhone before: it needs MatPaper." = "Dieses Dokument wurde auf diesem iPhone noch nicht geöffnet: Dafür braucht es MatPaper.";
+"Sign in to this MatPaper again." = "Melde dich bei diesem MatPaper neu an.";
+
+/* the inbox */
+"Ignored – the next search of a storage location does not offer it again." = "Ignoriert – die nächste Suche eines Speicherorts bietet es nicht wieder an.";
+"Back to the inbox" = "Zurück in den Eingang";
+"MatPaper is still reading the text …" = "MatPaper liest noch den Text …";
+"Check and confirm" = "Prüfen und übernehmen";
+"Ignore" = "Ignorieren";
+"Confirming files it into its storage location; MatPaper names and sorts the file by the fields." = "Übernehmen legt es in seinem Speicherort ab; MatPaper benennt und sortiert die Datei nach den Feldern.";
+"Correspondent: %@" = "Korrespondent: %@";
+"New correspondent: %@" = "Neuer Korrespondent: %@";
+"Archive number from the label: %@" = "Archivnummer vom Etikett: %@";
+"Waiting (%lld)" = "Wartet (%lld)";
+"Ignored (%lld)" = "Ignoriert (%lld)";
+"Confirm" = "Übernehmen";
+"Nothing ignored" = "Nichts ignoriert";
+"The inbox is empty" = "Der Eingang ist leer";
+"Scanned letters and uploaded files wait here until you confirm them." = "Gescannte Briefe und hochgeladene Dateien warten hier, bis du sie übernimmst.";
+
+/* the filing */
+"Save" = "Sichern";
+"Next free" = "Nächste freie";
+"The number on the label of the paper original." = "Die Nummer auf dem Etikett des Papieroriginals.";
+"Where MatPaper files it, named by the template of the location." = "Wo MatPaper es ablegt, benannt nach der Vorlage des Speicherorts.";
+
+/* scanning and the queue */
+"Scan a document" = "Dokument scannen";
+"From Photos" = "Aus Fotos";
+"From Files" = "Aus Dateien";
+"It lands in the inbox of %@; MatPaper reads the text and suggests the filing." = "Es landet im Eingang von %@; MatPaper liest den Text und schlägt die Ablage vor.";
+"Queue" = "Warteschlange";
+"Uploaded" = "Hochgeladen";
+"Clear" = "Leeren";
+"This device has no document camera. Take the file from Files or Photos." = "Dieses Gerät hat keine Dokumentenkamera. Nimm die Datei aus Dateien oder Fotos.";
+"The photos could not be read." = "Die Fotos konnten nicht gelesen werden.";
+"Into the inbox" = "In den Eingang";
+"Upload" = "Hochladen";
+"Read from the first page on this iPhone – MatPaper suggests the rest in the inbox." = "Auf diesem iPhone von der ersten Seite gelesen – den Rest schlägt MatPaper im Eingang vor.";
+"MatPaper" = "MatPaper";
+"Try again" = "Erneut versuchen";
+"Remove" = "Entfernen";
+"Waiting – %@" = "Wartet – %@";
+"Waiting for MatPaper" = "Wartet auf MatPaper";
+"Uploading %@" = "Lädt %@ hoch";
+"Refused" = "Abgelehnt";
+"Was in MatPaper already" = "War schon in MatPaper";
+"Blocked in MatPaper (Delete and block)" = "In MatPaper gesperrt (Löschen und sperren)";
+"MatPaper has no storage location" = "MatPaper hat keinen Speicherort";
+"In the inbox – %@" = "Im Eingang – %@";
+"This MatPaper is no longer connected." = "Dieses MatPaper ist nicht mehr verbunden.";
+
+/* settings and signing in */
+"Version %@ (%@)" = "Version %@ (%@)";
+"Connected with %@" = "Verbunden mit %@";
+"Connect a MatPaper" = "MatPaper verbinden";
+"Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it." = "Jedes MatPaper meldet dieses iPhone über den Browser an; dort trennt Konto → Verbundene Apps es wieder.";
+"Documents opened" = "Geöffnete Dokumente";
+"Delete the downloaded files" = "Geladene Dateien löschen";
+"On this iPhone" = "Auf diesem iPhone";
+"The lists and the documents opened stay on this iPhone, so they open offline too. Scans wait in the queue until MatPaper is reachable." = "Die Listen und die geöffneten Dokumente bleiben auf diesem iPhone und öffnen sich auch offline. Scans warten in der Warteschlange, bis MatPaper erreichbar ist.";
+"Language" = "Sprache";
+"The app speaks the language of iOS; another one is chosen in the settings of iOS." = "Die App spricht die Sprache von iOS; eine andere wählst du in den Einstellungen von iOS.";
+"Version" = "Version";
+"Made by" = "Von";
+"Signed out" = "Abgemeldet";
+"Name" = "Name";
+"Address" = "Adresse";
+"Account" = "Konto";
+"Signed in as" = "Angemeldet als";
+"Rights" = "Rechte";
+"Read and file" = "Lesen und ablegen";
+"Read only" = "Nur lesen";
+"This MatPaper is older or the key may only read: documents are shown, not changed." = "Dieses MatPaper ist älter oder der Schlüssel darf nur lesen: Dokumente werden gezeigt, nicht geändert.";
+"Device" = "Gerät";
+"Show this MatPaper" = "Dieses MatPaper zeigen";
+"Sign in again" = "Neu anmelden";
+"Remove from this iPhone" = "Von diesem iPhone entfernen";
+"Removing forgets the key and the documents kept here; MatPaper keeps everything. Disconnect the device in MatPaper under Account → Connected apps." = "Entfernen vergisst den Schlüssel und die hier gehaltenen Dokumente; MatPaper behält alles. Trenne das Gerät in MatPaper unter Konto → Verbundene Apps.";
+"Remove “%@”?" = "„%@“ entfernen?";
+"Your documents in your pocket: search, read and file them, and scan letters straight into the inbox." = "Deine Dokumente in der Tasche: suchen, lesen, ablegen – und Briefe direkt in den Eingang scannen.";
+"Connect your MatPaper" = "Dein MatPaper verbinden";
+"You allow this iPhone in MatPaper in the browser. The app never sees your password." = "Du erlaubst dieses iPhone in MatPaper im Browser. Die App sieht nie dein Passwort.";
+"paper.example.com" = "paper.example.com";
+"Connect" = "Verbinden";
+"Address of your MatPaper" = "Adresse deines MatPaper";
+"Your code" = "Dein Code";
+"Open MatPaper, check that it shows this code and allow the iPhone. The app goes on by itself." = "Öffne MatPaper, prüfe, dass es diesen Code zeigt, und erlaube das iPhone. Die App macht dann von selbst weiter.";
+"Open MatPaper" = "MatPaper öffnen";
+"The code expired. Please connect again." = "Der Code ist abgelaufen. Bitte verbinde dich neu.";
+"There is no MatPaper at this address (or it is too old for the app)." = "Unter dieser Adresse gibt es kein MatPaper (oder es ist zu alt für die App).";
+"The sign-in was refused or has expired. Please connect again." = "Die Anmeldung wurde abgelehnt oder ist abgelaufen. Bitte verbinde dich neu.";
+
+/* the widgets (their views are in the app too) */
+"Nothing waits." = "Nichts wartet.";
+"in the inbox" = "im Eingang";
+"Not connected" = "Nicht verbunden";
+"%lld in the inbox" = "%lld im Eingang";
+"into the inbox" = "in den Eingang";
+"Opens MatPaper's document camera; the scan goes into the inbox." = "Öffnet die Dokumentenkamera von MatPaper; der Scan kommt in den Eingang.";
