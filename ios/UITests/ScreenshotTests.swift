@@ -106,7 +106,9 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["applyFilter"].tap()
         sleep(2)
         shot(app, "13-filtered" + suffix)
-        app.buttons["Filter Stadtwerke Musterstadt entfernen"].firstMatch.tap()
+        let chip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Filter Stadtwerke'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the chip of the filter")
+        chip.tap()
         sleep(1)
 
         // a document: its page, the file in QuickLook, the editor
