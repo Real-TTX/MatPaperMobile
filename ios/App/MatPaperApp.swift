@@ -58,6 +58,7 @@ final class AppModel {
     private(set) var connections: [Connection] = []
     private(set) var currentID: String?
     private(set) var stores: [String: PaperStore] = [:]
+    private(set) var libraries: [String: NASStore] = [:]
     var tab: MainTab = .documents
     /// A route the views follow once (a widget opened the scanner).
     var pendingRoute: AppRoute?
@@ -65,27 +66,39 @@ final class AppModel {
     let uploads = UploadService.shared
 
     var current: PaperStore? { currentID.flatMap { stores[$0] } }
+    /// The library on a NAS shown (nil when a MatPaper is shown).
+    var currentLibrary: NASStore? { currentID.flatMap { libraries[$0] } }
     var currentConnection: Connection? { connections.first { $0.id == currentID } }
 
     private init() {
         reload()
         uploads.onFinished = { [weak self] item in
-            guard let self, let store = self.stores[item.connectionID] else { return }
-            Task { await store.refreshInbox() }
+            guard let self else { return }
+            if let store = self.stores[item.connectionID] {
+                Task { await store.refreshInbox() }
+            } else if let library = self.libraries[item.connectionID] {
+                Task { await library.refresh() }
+            }
         }
     }
 
     /// The connections as they are stored (the app group), a store for each.
     func reload() {
         connections = Connections.all()
-        for connection in connections where stores[connection.id] == nil {
-            stores[connection.id] = PaperStore(connection: connection)
+        for connection in connections {
+            if connection.isNAS {
+                if libraries[connection.id] == nil { libraries[connection.id] = NASStore(connection: connection) }
+                libraries[connection.id]?.connection = connection
+            } else {
+                if stores[connection.id] == nil { stores[connection.id] = PaperStore(connection: connection) }
+                stores[connection.id]?.connection = connection
+            }
         }
-        for id in stores.keys where !connections.contains(where: { $0.id == id }) {
+        for id in stores.keys where !connections.contains(where: { $0.id == id && !$0.isNAS }) {
             stores[id] = nil
         }
-        for connection in connections {
-            stores[connection.id]?.connection = connection
+        for id in libraries.keys where !connections.contains(where: { $0.id == id && $0.isNAS }) {
+            libraries[id] = nil
         }
         if let id = Connections.currentID, connections.contains(where: { $0.id == id }) {
             currentID = id
@@ -99,7 +112,7 @@ final class AppModel {
         guard connections.contains(where: { $0.id == id }) else { return }
         currentID = id
         Connections.currentID = id
-        Task { await current?.refresh() }
+        Task { await refreshCurrent() }
         WidgetSummary.publish()
     }
 
@@ -125,22 +138,41 @@ final class AppModel {
 
     func remove(_ id: String) {
         stores[id]?.forget()
+        libraries[id]?.forget()
         Connections.remove(id)
         reload()
-        Task { await current?.refresh() }
+        Task { await refreshCurrent() }
         WidgetSummary.publish()
+    }
+
+    /// A library on a NAS: a new connection (with its password in the keychain), shown at once.
+    func connectedLibrary(_ connection: Connection, password: String) {
+        Connections.setPassword(password, for: connection.id)
+        Connections.put(connection)
+        libraries[connection.id] = nil
+        reload()
+        select(connection.id)
+    }
+
+    func refreshCurrent() async {
+        if let library = currentLibrary {
+            await library.refresh()
+        } else {
+            await current?.refresh()
+        }
     }
 
     func becameActive() {
         uploads.resume()
         Task {
-            await current?.refresh()
+            await refreshCurrent()
             WidgetSummary.publish()
         }
     }
 
     func wentToBackground() {
         WidgetSummary.publish()
+        libraries.values.forEach { $0.closeConnection() }
     }
 
     /// `matpaper://scan`, `matpaper://inbox`, `matpaper://documents`, `matpaper://document/<id>?connection=<id>`.

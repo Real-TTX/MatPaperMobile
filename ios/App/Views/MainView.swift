@@ -21,6 +21,9 @@ struct RootView: View {
     private var content: some View {
         if model.connections.isEmpty {
             WelcomeView()
+        } else if let library = model.currentLibrary {
+            LibraryMainView(store: library)
+                .id(library.connection.id)
         } else if let store = model.current {
             MainView(store: store)
                 .id(store.connection.id)
@@ -45,7 +48,7 @@ struct MainView: View {
                 .tabItem { Label("Inbox", systemImage: "tray") }
                 .badge(store.inbox.count)
                 .tag(MainTab.inbox)
-            ScanView(store: store)
+            ScanView(connectionID: store.connection.id)
                 .tabItem { Label("Scan", systemImage: "doc.viewfinder") }
                 .tag(MainTab.scan)
             SettingsView()
@@ -59,10 +62,21 @@ struct MainView: View {
 /// Offline, signed out or a failure of MatPaper: a line above the list (the list shows the last state).
 struct StatusBanner: View {
     @Environment(AppModel.self) private var model
-    let store: PaperStore
+    let status: PaperStore.Status
+    let refreshed: Date?
+
+    init(store: PaperStore) {
+        status = store.status
+        refreshed = store.refreshed
+    }
+
+    init(status: PaperStore.Status, refreshed: Date?) {
+        self.status = status
+        self.refreshed = refreshed
+    }
 
     var body: some View {
-        switch store.status {
+        switch status {
         case .offline:
             Label(offlineText, systemImage: "wifi.slash")
                 .font(.footnote)
@@ -86,7 +100,7 @@ struct StatusBanner: View {
     }
 
     private var offlineText: String {
-        if let refreshed = store.refreshed {
+        if let refreshed {
             return String(localized: "Offline – as of \(refreshed.formatted(.relative(presentation: .named)))")
         }
         return String(localized: "Offline")
@@ -96,7 +110,7 @@ struct StatusBanner: View {
 /// A document in a list: its first page, title, correspondent and day, the tags, the amount.
 struct DocumentRow: View {
     let document: PaperDocument
-    let store: PaperStore
+    let store: any DocumentSource
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {

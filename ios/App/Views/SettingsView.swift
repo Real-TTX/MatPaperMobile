@@ -21,6 +21,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @State private var adding = false
     @State private var cacheSize = FileCache.size()
+    @State private var addingLibrary = false
 
     var body: some View {
         NavigationStack {
@@ -45,10 +46,16 @@ struct SettingsView: View {
                         Label("Connect a MatPaper", systemImage: "plus")
                     }
                     .accessibilityIdentifier("addConnection")
+                    Button {
+                        addingLibrary = true
+                    } label: {
+                        Label("Add a library on a NAS", systemImage: "externaldrive.connected.to.line.below")
+                    }
+                    .accessibilityIdentifier("addLibrary")
                 } header: {
                     Text("MatPaper")
                 } footer: {
-                    Text("Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it.")
+                    Text("Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it. A library on a NAS is a folder of ThixPaper on a share, no server.")
                 }
 
                 Section {
@@ -83,6 +90,9 @@ struct SettingsView: View {
             .navigationTitle(Text("Settings"))
             .sheet(isPresented: $adding) {
                 SignInView(server: nil) { adding = false }
+            }
+            .sheet(isPresented: $addingLibrary) {
+                LibrarySetupView { addingLibrary = false }
             }
             .onAppear { cacheSize = FileCache.size() }
         }
@@ -124,6 +134,7 @@ struct ConnectionView: View {
     @State private var name = ""
     @State private var signingIn = false
     @State private var removing = false
+    @State private var newPassword = ""
 
     private var connection: Connection? { model.connections.first { $0.id == connectionID } }
     private var store: PaperStore? { model.stores[connectionID] }
@@ -135,6 +146,10 @@ struct ConnectionView: View {
                     TextField("Name", text: $name)
                         .onSubmit { model.rename(connectionID, to: name) }
                     LabeledContent("Address", value: connection.detail)
+                    if connection.isNAS, let library = model.libraries[connectionID] {
+                        LabeledContent("Library", value: library.libraryName ?? "–")
+                        LabeledContent("Documents", value: "\(library.documents.count)")
+                    }
                     if let account = connection.accountName, !account.isEmpty {
                         LabeledContent("Account", value: account)
                     }
@@ -164,7 +179,18 @@ struct ConnectionView: View {
                             dismiss()
                         }
                     }
-                    Button("Sign in again") { signingIn = true }
+                    if connection.isNAS {
+                        SecureField("New password", text: $newPassword)
+                            .textContentType(.password)
+                        Button("Save the password") {
+                            Connections.setPassword(newPassword, for: connectionID)
+                            newPassword = ""
+                            Task { await model.libraries[connectionID]?.refresh() }
+                        }
+                        .disabled(newPassword.isEmpty)
+                    } else {
+                        Button("Sign in again") { signingIn = true }
+                    }
                     Button("Remove from this iPhone", role: .destructive) { removing = true }
                         .accessibilityIdentifier("removeConnection")
                 } footer: {
@@ -191,6 +217,7 @@ struct ConnectionView: View {
 /// The first start: connect a MatPaper.
 struct WelcomeView: View {
     @State private var signingIn = false
+    @State private var openingLibrary = false
 
     var body: some View {
         NavigationStack {
@@ -227,9 +254,23 @@ struct WelcomeView: View {
                 } footer: {
                     Text("You allow this iPhone in MatPaper in the browser. The app never sees your password.")
                 }
+
+                Section {
+                    Button {
+                        openingLibrary = true
+                    } label: {
+                        Label("Open a library on a NAS", systemImage: "externaldrive.connected.to.line.below")
+                    }
+                    .accessibilityIdentifier("openLibrary")
+                } footer: {
+                    Text("A library of ThixPaper in a folder of your NAS – no server: read it and scan into its inbox.")
+                }
             }
             .sheet(isPresented: $signingIn) {
                 SignInView(server: nil) { signingIn = false }
+            }
+            .sheet(isPresented: $openingLibrary) {
+                LibrarySetupView { openingLibrary = false }
             }
         }
     }

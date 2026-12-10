@@ -11,7 +11,7 @@ final class ScreenshotTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(reset: Bool = false, appearance: String = "light", gallery: Bool = false) -> XCUIApplication {
+    private func launch(reset: Bool = false, appearance: String = "light", gallery: Bool = false, library: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(\(environment["SCREENSHOT_LANGUAGE"] ?? "de"))", "-AppleLocale", environment["SCREENSHOT_LOCALE"] ?? "de_DE"]
         if reset {
@@ -26,6 +26,9 @@ final class ScreenshotTests: XCTestCase {
         app.launchEnvironment["MATPAPER_NO_BROWSER"] = "1"
         if gallery {
             app.launchEnvironment["MATPAPER_WIDGET_GALLERY"] = "1"
+        }
+        if library {
+            app.launchEnvironment["MATPAPER_NAS_SHOW"] = "1"
         }
         app.launch()
         return app
@@ -228,6 +231,95 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
             shot(app, "50-widgets" + suffix)
             app.terminate()
+        }
+    }
+
+    // MARK: - a library on a NAS
+
+    /// ThixPaper's sample library on the test NAS (`MATPAPER_NAS_*`): the documents, the search in the recognised text, a saved search, a document,
+    /// QuickLook, the inbox; in light a scan goes into Eingang (it stays there: the library is a throwaway).
+    func test5Library() throws {
+        try libraryTour(appearance: "light", suffix: "", writes: true)
+    }
+
+    func test6LibraryDark() throws {
+        try libraryTour(appearance: "dark", suffix: "-dark", writes: false)
+    }
+
+    private func libraryTour(appearance: String, suffix: String, writes: Bool) throws {
+        guard environment["MATPAPER_NAS_HOST"]?.isEmpty == false else { throw XCTSkip("no test NAS") }
+        let app = launch(appearance: appearance, library: true)
+        let first = app.buttons.matching(identifier: "document").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30), "the library is read")
+        sleep(3)
+        shot(app, "60-library" + suffix)
+
+        // the search finds a word of the text ThixPaper recognised
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("GOZ")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Zahnreinigung'")).firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "61-library-search" + suffix)
+        closeSearch(app)
+        sleep(1)
+
+        // a saved search of the library
+        app.buttons["searches"].tap()
+        let steuer = app.buttons["Steuer 2026"].firstMatch
+        XCTAssertTrue(steuer.waitForExistence(timeout: 5))
+        steuer.tap()
+        sleep(1)
+        shot(app, "62-library-saved-search" + suffix)
+
+        // a document: its page and the file
+        let strom = app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Stromabrechnung'")).firstMatch
+        XCTAssertTrue(strom.waitForExistence(timeout: 5))
+        strom.tap()
+        XCTAssertTrue(app.buttons["openFile"].waitForExistence(timeout: 10))
+        sleep(2)
+        shot(app, "63-library-document" + suffix)
+        app.buttons["openFile"].tap()
+        sleep(4)
+        let done = [app.buttons["Fertig"], app.buttons["Schließen"], app.buttons["Done"], app.buttons["Close"]].map(\.firstMatch).first { $0.exists } ?? app.buttons["Fertig"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 15), "QuickLook shows the PDF of the NAS")
+        shot(app, "64-library-quicklook" + suffix)
+        done.tap()
+        sleep(1)
+
+        tab(app, "Eingang")
+        XCTAssertTrue(app.buttons.matching(identifier: "inboxDocument").firstMatch.waitForExistence(timeout: 5))
+        sleep(2)
+        shot(app, "65-library-inbox" + suffix)
+
+        if writes {
+            tab(app, "Scannen")
+            app.buttons["scan"].tap()
+            XCTAssertTrue(app.buttons["upload"].waitForExistence(timeout: 10))
+            let title = app.descendants(matching: .any).matching(identifier: "uploadTitle").firstMatch
+            expectation(for: NSPredicate(format: "value CONTAINS 'Grünfink'"), evaluatedWith: title)
+            waitForExpectations(timeout: 15)
+            app.buttons["upload"].tap()
+            let inInbox = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Im Eingang'")).firstMatch
+            XCTAssertTrue(inInbox.waitForExistence(timeout: 60), "the scan is in Eingang of the library")
+            sleep(1)
+            shot(app, "66-library-queue" + suffix)
+            tab(app, "Eingang")
+            let scanned = app.buttons.matching(NSPredicate(format: "identifier == 'inboxDocument' AND label CONTAINS 'Grünfink'")).firstMatch
+            for _ in 0..<5 where !scanned.exists {
+                app.swipeDown()
+                sleep(2)
+            }
+            XCTAssertTrue(scanned.waitForExistence(timeout: 10), "the scan with its title in the inbox of the library")
+            shot(app, "67-library-inbox-scan" + suffix)
+
+            tab(app, "Einstellungen")
+            sleep(1)
+            shot(app, "68-library-settings" + suffix)
+            app.buttons["addLibrary"].tap()
+            XCTAssertTrue(app.textFields["nasHost"].waitForExistence(timeout: 5))
+            sleep(1)
+            shot(app, "69-library-setup" + suffix)
         }
     }
 

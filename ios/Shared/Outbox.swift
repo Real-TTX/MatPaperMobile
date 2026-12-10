@@ -203,7 +203,9 @@ enum ConnectionFeatures {
     }
 
     static func takesTitle(_ id: String) -> Bool {
-        (AppGroup.defaults.stringArray(forKey: key(id)) ?? []).contains(PaperMe.Feature.uploadFiling.rawValue)
+        // a library on a NAS: the title goes into the sidecar of the scan
+        if Connections.all().first(where: { $0.id == id })?.isNAS == true { return true }
+        return (AppGroup.defaults.stringArray(forKey: key(id)) ?? []).contains(PaperMe.Feature.uploadFiling.rawValue)
     }
 }
 

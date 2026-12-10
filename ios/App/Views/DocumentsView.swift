@@ -96,7 +96,7 @@ struct DocumentsView: View {
                 }
             }
             .sheet(isPresented: $showFilter) {
-                FilterSheet(filter: $query.filter, store: store)
+                FilterSheet(filter: $query.filter, names: store.nameLists)
             }
             .task(id: query.filter) {
                 // typing: wait for a pause
@@ -239,7 +239,7 @@ struct ActiveFilters: View {
 /// The filters of the list: correspondents, type, tags (any or all), project, a span of days.
 struct FilterSheet: View {
     @Binding var filter: DocumentFilter
-    let store: PaperStore
+    let names: NameLists
     @Environment(\.dismiss) private var dismiss
     @State private var draft = DocumentFilter()
 
@@ -248,18 +248,18 @@ struct FilterSheet: View {
             Form {
                 Section {
                     NavigationLink {
-                        NamePicker(title: String(localized: "Correspondents"), entries: store.correspondents,
-                                   selection: names(\.correspondents), multiple: true)
+                        NamePicker(title: String(localized: "Correspondents"), entries: names.correspondents,
+                                   selection: chosen(\.correspondents), multiple: true)
                     } label: {
                         LabeledContent("Correspondents", value: draft.correspondents.map(\.name).joined(separator: ", "))
                     }
                     NavigationLink {
-                        NamePicker(title: String(localized: "Document type"), entries: store.types, selection: single(\.type), multiple: false)
+                        NamePicker(title: String(localized: "Document type"), entries: names.types, selection: single(\.type), multiple: false)
                     } label: {
                         LabeledContent("Document type", value: draft.type?.name ?? "")
                     }
                     NavigationLink {
-                        NamePicker(title: String(localized: "Tags"), entries: store.tags, selection: names(\.tags), multiple: true)
+                        NamePicker(title: String(localized: "Tags"), entries: names.tags, selection: chosen(\.tags), multiple: true)
                     } label: {
                         LabeledContent("Tags", value: draft.tags.map(\.name).joined(separator: ", "))
                     }
@@ -267,7 +267,7 @@ struct FilterSheet: View {
                         Toggle("Every tag must be there", isOn: $draft.allTags)
                     }
                     NavigationLink {
-                        NamePicker(title: String(localized: "Project"), entries: store.projects, selection: single(\.project), multiple: false)
+                        NamePicker(title: String(localized: "Project"), entries: names.projects, selection: single(\.project), multiple: false)
                     } label: {
                         LabeledContent("Project", value: draft.project?.name ?? "")
                     }
@@ -324,7 +324,7 @@ struct FilterSheet: View {
         Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
     }
 
-    private func names(_ key: WritableKeyPath<DocumentFilter, [Named]>) -> Binding<[NameChoice]> {
+    private func chosen(_ key: WritableKeyPath<DocumentFilter, [Named]>) -> Binding<[NameChoice]> {
         Binding(get: { draft[keyPath: key].map(NameChoice.existing) },
                 set: { draft[keyPath: key] = $0.compactMap(\.named) })
     }

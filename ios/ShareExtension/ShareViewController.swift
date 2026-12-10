@@ -88,6 +88,10 @@ final class ShareModel {
 
     /// One item now, in the foreground; a lost connection leaves it waiting for the app.
     private func send(_ item: OutboxItem, connection: Connection) async {
+        if connection.isNAS {
+            await sendToLibrary(item, connection: connection)
+            return
+        }
         guard let account = Connections.account(connection) else {
             failures.append(String(localized: "Sign in to this MatPaper again in the app."))
             Outbox.set(item.id) { $0.state = .failed; $0.message = String(localized: "Sign in to this MatPaper again.") }
@@ -116,6 +120,39 @@ final class ShareModel {
             }
         } catch {
             waitForApp(item, message: error.localizedDescription)
+        }
+    }
+
+    /// Into `Eingang/` of a library on a NAS (with its sidecar); without the NAS now it waits for the app.
+    private func sendToLibrary(_ item: OutboxItem, connection: Connection) async {
+        guard let account = Connections.nas(connection) else {
+            failures.append(String(localized: "This library is no longer connected."))
+            return
+        }
+        do {
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+            _ = try await NASShare.with(account) { share in
+                try await share.putIntoInbox(Outbox.file(of: item), name: item.fileName, title: item.title, generator: "MatPaper iOS \(version)")
+            }
+            Outbox.set(item.id) {
+                $0.state = .done
+                $0.result = "created"
+                $0.byShare = false
+            }
+            Outbox.removeFiles(of: item)
+            saved += 1
+        } catch {
+            let failure = NASError.from(error)
+            if failure.isTransient {
+                waitForApp(item, message: failure.localizedDescription)
+            } else {
+                Outbox.set(item.id) {
+                    $0.state = .failed
+                    $0.message = failure.localizedDescription
+                    $0.byShare = false
+                }
+                failures.append("\(item.fileName): \(failure.localizedDescription)")
+            }
         }
     }
 

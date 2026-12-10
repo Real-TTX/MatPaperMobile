@@ -10,3 +10,12 @@
 "Cancel" = "Abbrechen";
 "Upload" = "Hochladen";
 "Done" = "Fertig";
+
+/* a library on a NAS */
+"The NAS does not accept the name or the password." = "Das NAS nimmt den Namen oder das Passwort nicht an.";
+"The NAS cannot be reached. Is the iPhone in the same network?" = "Das NAS ist nicht erreichbar. Ist das iPhone im selben Netz?";
+"The share or the folder is not on the NAS." = "Die Freigabe oder der Ordner ist nicht auf dem NAS.";
+"This account may not write into the folder on the NAS." = "Dieses Konto darf nicht in den Ordner auf dem NAS schreiben.";
+"The NAS is full." = "Das NAS ist voll.";
+"Too many files of this name in the folder." = "Zu viele Dateien dieses Namens im Ordner.";
+"This library is no longer connected." = "Diese Bibliothek ist nicht mehr verbunden.";

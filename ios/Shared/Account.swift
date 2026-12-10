@@ -23,18 +23,41 @@ enum AppGroup {
     static var keychain: KeychainStore { KeychainStore(service: keychainService, accessGroup: identifier) }
 }
 
-/// A MatPaper the app is connected to: its address and the account that allowed this iPhone. The key of the device (`mp_…`) is in the keychain,
-/// never in this record.
+/// A place of documents the app works with: a **MatPaper** (its address and the account that allowed this iPhone; the key of the device `mp_…` is
+/// in the keychain) or a **library on a NAS** – a folder of a share over SMB in ThixPaper's format (`.matpaper.json` beside each file,
+/// `.thixpaper/`), no server (the password is in the keychain). Never a secret in this record.
 struct Connection: Codable, Identifiable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case matpaper
+        case nas
+    }
+
     let id: String
-    /// What the person calls it ("MatPaper zu Hause"); the host by default.
+    /// nil = a MatPaper (the connections of 0.1 had no kind)
+    var kind: Kind?
+    /// What the person calls it ("MatPaper zu Hause", "Familienablage"); the host or the library's name by default.
     var name: String
     var server: String
     var accountName: String?
 
-    var serverURL: URL? { URL(string: server) }
+    // NAS
+    /// The NAS with an optional port (`nas.local`, `192.168.1.5:4450`).
+    var host: String?
+    var share: String?
+    /// The folder of the library in the share (`Dokumente/Familienablage`; empty = the top of the share).
+    var folder: String?
+    var user: String?
 
-    var detail: String { serverURL.map(MatServer.display) ?? server }
+    var isNAS: Bool { kind == .nas }
+    var serverURL: URL? { isNAS ? nil : URL(string: server) }
+
+    var detail: String {
+        if isNAS {
+            let path = [share ?? "", folder ?? ""].filter { !$0.isEmpty }.joined(separator: "/")
+            return "smb://\(host ?? "")/\(path)"
+        }
+        return serverURL.map(MatServer.display) ?? server
+    }
 }
 
 /// The connections, kept in the app group (the share extension and the widgets read them too).
@@ -92,6 +115,7 @@ enum Connections {
     static func remove(_ id: String) {
         save(all().filter { $0.id != id })
         AppGroup.keychain.delete(tokenKey(id))
+        AppGroup.keychain.delete(passwordKey(id))
         if currentID == id {
             currentID = nil
         }
@@ -124,6 +148,35 @@ enum Connections {
         return AppGroup.keychain.read(tokenKey(id))
     }
 
+    private static func passwordKey(_ id: String) -> String { "password.\(id)" }
+
+    static func setPassword(_ password: String, for id: String) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MATPAPER_RESET"] == "1" {
+            testSecrets[passwordKey(id)] = password
+            return
+        }
+        #endif
+        AppGroup.keychain.write(password, account: passwordKey(id))
+    }
+
+    static func password(for id: String) -> String? {
+        #if DEBUG
+        if let test = testSecrets[passwordKey(id)] { return test }
+        #endif
+        return AppGroup.keychain.read(passwordKey(id))
+    }
+
+    /// The library on a NAS of a connection with its password.
+    static func nas(_ connection: Connection) -> NASAccount? {
+        guard connection.isNAS, let host = connection.host, !host.isEmpty, let share = connection.share, !share.isEmpty else {
+            return nil
+        }
+
+        return NASAccount(connectionID: connection.id, host: host, share: share, folder: connection.folder ?? "", user: connection.user ?? "",
+                          password: password(for: connection.id) ?? "")
+    }
+
     /// The MatPaper of a connection with its key (nil: the key is gone – signed out).
     static func account(_ connection: Connection) -> PaperAccount? {
         guard let server = connection.serverURL, let token = token(for: connection.id) else {
@@ -142,6 +195,7 @@ enum Connections {
 
     #if DEBUG
     static let testID = "test-matpaper"
+    static let testNASID = "test-nas"
 
     /// Secrets the tests hand over in the environment (never written into the keychain unless `MATPAPER_KEEP=1`).
     private nonisolated(unsafe) static var testSecrets: [String: String] = [:]
@@ -153,6 +207,20 @@ enum Connections {
     /// started from the home screen (and the share extension and the widgets see it).
     private static func withTestConnection(_ stored: [Connection]) -> [Connection] {
         let environment = ProcessInfo.processInfo.environment
+        var stored = stored
+        // `MATPAPER_NAS_HOST` (with :port) + `_SHARE` + `_FOLDER` + `_USER` + `_PASSWORD` = a library on a test NAS (`test-nas`); `MATPAPER_NAS_SHOW=1` shows it
+        if let host = environment["MATPAPER_NAS_HOST"], !host.isEmpty, let share = environment["MATPAPER_NAS_SHARE"], !share.isEmpty {
+            let nas = Connection(id: testNASID, kind: .nas, name: environment["MATPAPER_NAS_NAME"] ?? "Familienablage", server: "", accountName: nil,
+                                 host: host, share: share, folder: environment["MATPAPER_NAS_FOLDER"] ?? "", user: environment["MATPAPER_NAS_USER"] ?? "")
+            stored.removeAll { $0.id == testNASID }
+            stored.append(nas)
+            testSecrets[passwordKey(testNASID)] = environment["MATPAPER_NAS_PASSWORD"] ?? ""
+            if environment["MATPAPER_KEEP"] == "1" {
+                AppGroup.keychain.write(environment["MATPAPER_NAS_PASSWORD"] ?? "", account: passwordKey(testNASID))
+                if let data = try? JSONEncoder().encode(stored) { AppGroup.defaults.set(data, forKey: key) }
+            }
+            if environment["MATPAPER_NAS_SHOW"] == "1" { currentID = testNASID }
+        }
         guard let text = environment["MATPAPER_SERVER"], !text.isEmpty, let server = MatServer.normalize(text),
               let token = environment["MATPAPER_TOKEN"], !token.isEmpty else {
             return stored
@@ -193,5 +261,41 @@ struct PaperAccount: Equatable, Sendable {
     /// `https://paper.example.com` → `https://paper.example.com/api/v1`
     static func apiBase(_ server: URL) -> URL {
         server.appendingPathComponent("api").appendingPathComponent("v1")
+    }
+}
+
+/// A library on a NAS: the share, the folder of the library in it and how to sign in.
+struct NASAccount: Equatable, Sendable {
+    let connectionID: String
+    let host: String
+    let share: String
+    let folder: String
+    let user: String
+    let password: String
+
+    /// The host without a port, and the port (445 unless one is given: `nas:4450`).
+    var address: (host: String, port: Int) { Self.split(host) }
+
+    static func split(_ text: String) -> (host: String, port: Int) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "smb://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
+            let host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
+            let rest = trimmed[trimmed.index(after: close)...]
+            return (host, rest.hasPrefix(":") ? Int(rest.dropFirst()) ?? 445 : 445)
+        }
+
+        let parts = trimmed.split(separator: ":")
+        if parts.count == 2, let port = Int(parts[1]) {
+            return (String(parts[0]), port)
+        }
+
+        return (trimmed, 445)
+    }
+
+    /// A path of the library (`Eingang/Scan.pdf`) as a path of the share (`Dokumente/Familienablage/Eingang/Scan.pdf`).
+    func sharePath(_ libraryPath: String) -> String {
+        [folder, libraryPath].map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }.filter { !$0.isEmpty }.joined(separator: "/")
     }
 }

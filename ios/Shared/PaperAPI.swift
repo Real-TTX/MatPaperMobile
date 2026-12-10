@@ -104,6 +104,8 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     var canEdit: Bool?
     var isOwner: Bool?
     var deleted: Bool?
+    /// A library on a NAS: where the file lies in it (never from MatPaper).
+    var path: String?
 
     var tagList: [Named] { tags ?? [] }
     var isPending: Bool { review == "pending" }

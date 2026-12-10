@@ -1,0 +1,256 @@
+import CryptoKit
+import Foundation
+import MatKit
+
+// ThixPaper's library format (ThixPaper docs/FORMAT.md): plain files in readable folders, MatPaper's metadata file `<file>.matpaper.json` beside each
+// document (its DocumentSidecar, version 1 – names, never ids), `.thixpaper/` with library.json, catalog.json, searches/, cache/<xx>/<sha256>.png and
+// .text.json. New documents wait in `Eingang/`. The phone reads all of it and puts scans into `Eingang/`; filing stays with ThixPaper (for now).
+
+enum LibraryLayout {
+    static let dataFolder = ".thixpaper"
+    static let inboxFolder = "Eingang"
+    static let sidecarSuffix = ".matpaper.json"
+    static let formatVersion = 1
+
+    static let manifest = ".thixpaper/library.json"
+    static let catalog = ".thixpaper/catalog.json"
+    static let searches = ".thixpaper/searches"
+
+    /// `.thixpaper/cache/6d/6d20….png` – ThixPaper's thumbnail of a content, shared by every computer.
+    static func thumbnail(_ hash: String) -> String { "\(dataFolder)/cache/\(hash.prefix(2))/\(hash).png" }
+    static func text(_ hash: String) -> String { "\(dataFolder)/cache/\(hash.prefix(2))/\(hash).text.json" }
+
+    static func isInInbox(_ path: String) -> Bool { path.lowercased().hasPrefix(inboxFolder.lowercased() + "/") }
+
+    /// The files a library takes as documents (ThixPaper's DocumentFormats).
+    static let documentTypes: [String: String] = [
+        "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "tif": "image/tiff", "tiff": "image/tiff",
+        "webp": "image/webp", "gif": "image/gif", "bmp": "image/bmp", "heic": "image/heic", "txt": "text/plain", "md": "text/markdown", "csv": "text/csv",
+        "xml": "application/xml", "eml": "message/rfc822",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "doc": "application/msword",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xls": "application/vnd.ms-excel",
+        "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation", "odt": "application/vnd.oasis.opendocument.text",
+        "ods": "application/vnd.oasis.opendocument.spreadsheet", "rtf": "application/rtf",
+    ]
+
+    static func isDocument(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        guard !lower.hasSuffix(sidecarSuffix), !isLeftover(name) else { return false }
+        return documentTypes[(lower as NSString).pathExtension] != nil
+    }
+
+    static func contentType(_ name: String) -> String {
+        documentTypes[(name.lowercased() as NSString).pathExtension] ?? "application/octet-stream"
+    }
+
+    /// What a system or a half-written copy leaves: never a document.
+    static func isLeftover(_ name: String) -> Bool {
+        name.hasPrefix(".") || name.hasPrefix("~$") || name.lowercased() == "thumbs.db" || name.hasSuffix(".part") || name.contains(".tmp-")
+    }
+
+    /// Folders the walk skips: ThixPaper's own, hidden ones, what a NAS keeps (Synology `@eaDir`, `#recycle`).
+    static func skipsFolder(_ name: String) -> Bool {
+        name.hasPrefix(".") || name.hasPrefix("@") || name.hasPrefix("#") || name == "$RECYCLE.BIN"
+    }
+}
+
+/// The metadata of a document as its `.matpaper.json` says (read loosely: a missing field is nil, an unknown one ignored).
+struct LibraryMeta: Codable, Hashable, Sendable {
+    var token: String?
+    var title: String?
+    /// `yyyy-MM-dd` (the file says `2026-03-14T00:00:00`)
+    var date: String?
+    var documentType: String?
+    var correspondent: String?
+    var project: String?
+    var tags: [String] = []
+    var reviewed = false
+    var originalFileName: String?
+    var contentHash: String?
+    var archiveSerialNumber: Int64?
+    var invoiceNumber: String?
+    var isEInvoice = false
+    var netAmount: Decimal?
+    var taxAmount: Decimal?
+    var grossAmount: Decimal?
+    var currency: String?
+    var dueDate: String?
+
+    /// Nil when the text is no sidecar (no object, broken JSON).
+    static func parse(_ data: Data) -> LibraryMeta? {
+        guard let object = (try? JSONValue.parse(data))?.object else { return nil }
+        func text(_ key: String) -> String? {
+            guard let value = object[key]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return value
+        }
+        func day(_ key: String) -> String? {
+            guard let value = text(key), value.count >= 10 else { return nil }
+            return String(value.prefix(10))
+        }
+        func amount(_ key: String) -> Decimal? {
+            switch object[key] {
+            case .int(let value)?: return Decimal(value)
+            case .double(let value)?: return Decimal(string: String(value))
+            case .string(let value)?: return Decimal(string: value)
+            default: return nil
+            }
+        }
+
+        var meta = LibraryMeta()
+        meta.token = text("token")
+        meta.title = text("title")
+        meta.date = day("documentDate")
+        meta.documentType = text("documentType")
+        meta.correspondent = text("correspondent")
+        meta.project = text("project")
+        var seen = Set<String>()
+        meta.tags = (object["tags"]?.array ?? []).compactMap { $0.string?.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        meta.reviewed = object["reviewed"]?.bool ?? false
+        meta.originalFileName = text("originalFileName")
+        meta.contentHash = text("contentHash")?.lowercased()
+        meta.archiveSerialNumber = object["archiveSerialNumber"]?.int
+        meta.invoiceNumber = text("invoiceNumber")
+        meta.isEInvoice = object["isEInvoice"]?.bool ?? false
+        meta.netAmount = amount("netAmount")
+        meta.taxAmount = amount("taxAmount")
+        meta.grossAmount = amount("grossAmount")
+        meta.currency = text("currency")
+        meta.dueDate = day("dueDate")
+        return meta
+    }
+
+    /// The sidecar of a scan the phone puts into `Eingang/`: version 1, a new token, the title (when given), not reviewed – no date, correspondent or
+    /// type, so ThixPaper still makes its suggestions from the text (it fills only an untouched inbox document).
+    static func inboxSidecar(title: String?, originalFileName: String, contentHash: String, generator: String, now: Date = Date()) -> Data {
+        var object: [String: JSONValue] = [
+            "version": .int(1),
+            "token": .string(UUID().uuidString.lowercased()),
+            "tags": .array([]),
+            "reviewed": .bool(false),
+            "originalFileName": .string(originalFileName),
+            "contentHash": .string(contentHash),
+            "isEInvoice": .bool(false),
+            "writtenUtc": .string(ISO8601DateFormatter.withFraction.string(from: now)),
+            "generator": .string(generator),
+        ]
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            object["title"] = .string(title)
+        }
+        return JSONValue.object(object).encoded()
+    }
+}
+
+extension ISO8601DateFormatter {
+    static let withFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+}
+
+/// `.thixpaper/library.json`: the library's id, name and format.
+struct LibraryManifest: Codable, Sendable {
+    var id: String?
+    var name: String?
+    var formatVersion: Int?
+    var createdBy: String?
+}
+
+/// `.thixpaper/catalog.json`: the names with their colours (a name only a document uses is listed all the same).
+struct LibraryCatalog: Codable, Sendable {
+    struct Entry: Codable, Hashable, Sendable {
+        var name: String
+        var color: String?
+    }
+
+    var correspondents: [Entry]?
+    var documentTypes: [Entry]?
+    var tags: [Entry]?
+    var projects: [Entry]?
+}
+
+/// A saved search of the library (`.thixpaper/searches/<id>.json`): its name and filter, as ThixPaper writes them.
+struct LibrarySearch: Codable, Hashable, Identifiable, Sendable {
+    struct Filter: Codable, Hashable, Sendable {
+        var text: String?
+        var correspondents: [String]?
+        var correspondent: String?
+        var documentTypes: [String]?
+        var documentType: String?
+        var tags: [String]?
+        var project: String?
+        var from: String?
+        var to: String?
+    }
+
+    var id: String
+    var name: String
+    var filter: Filter?
+}
+
+/// One document of the library: where it lies, how big and how old the file is, and its metadata (nil without a sidecar).
+struct LibraryFile: Codable, Hashable, Sendable {
+    var path: String
+    var size: Int64
+    var modified: Date
+    var sidecarModified: Date?
+    var meta: LibraryMeta?
+
+    var name: String { (path as NSString).lastPathComponent }
+    var folder: String { (path as NSString).deletingLastPathComponent }
+    /// In the inbox: in `Eingang/`, or its metadata says it was not taken over yet.
+    var isPending: Bool { LibraryLayout.isInInbox(path) || meta?.reviewed == false }
+}
+
+/// Stable numbers for what a library names by path or name: the views take the documents and names of a library as MatPaper's.
+enum LibraryID {
+    /// FNV-1a over the UTF-8 bytes, 63 bits (positive): the same path is the same number on every start.
+    static func of(_ text: String) -> Int64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return Int64(bitPattern: hash & 0x7fff_ffff_ffff_ffff)
+    }
+
+    static func name(_ text: String) -> Int64 { of(text.lowercased()) }
+}
+
+extension LibraryFile {
+    /// The document as the views know it (MatPaper's shape): the number from the path, names from the metadata with the colours of the catalog.
+    func document(colors: [String: String]) -> PaperDocument {
+        let title = meta?.title ?? (name as NSString).deletingPathExtension
+        let named = { (value: String?) in value.map { Named(id: LibraryID.name($0), name: $0) } }
+        let invoice: InvoiceFacts? = meta.flatMap { meta in
+            guard meta.grossAmount != nil || meta.invoiceNumber != nil else { return nil }
+            return InvoiceFacts(number: meta.invoiceNumber, net: meta.netAmount, tax: meta.taxAmount, gross: meta.grossAmount, currency: meta.currency,
+                                dueDate: meta.dueDate, fromEInvoice: meta.isEInvoice, hasXml: nil, sellerVatId: nil, sellerIban: nil)
+        }
+        let stamp = ISO8601DateFormatter.withFraction.string(from: modified)
+        var document = PaperDocument(id: LibraryID.of(path), title: title, date: meta?.date, added: stamp, modified: stamp,
+                                     correspondent: named(meta?.correspondent), documentType: named(meta?.documentType), project: named(meta?.project),
+                                     tags: (meta?.tags ?? []).map { Named(id: LibraryID.name($0), name: $0, color: colors[$0.lowercased()]) },
+                                     review: isPending ? "pending" : "reviewed", archiveSerialNumber: meta?.archiveSerialNumber, fileName: name,
+                                     contentType: LibraryLayout.contentType(name), fileSize: size, pageCount: nil,
+                                     contentHash: meta?.contentHash ?? "\(path)@\(Int(modified.timeIntervalSince1970))", invoice: invoice)
+        document.path = path
+        document.canEdit = false
+        document.isOwner = false
+        return document
+    }
+}
+
+enum ContentHash {
+    /// SHA-256 of a file in lowercase hex (MatPaper's duplicate check, ThixPaper's cache key), read in pieces.
+    static func of(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}

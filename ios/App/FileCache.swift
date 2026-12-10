@@ -151,10 +151,25 @@ enum Thumbnails {
     }
 }
 
+/// Where the documents of a list come from (a MatPaper, a library on a NAS): their pictures and their files.
+@MainActor
+protocol DocumentSource: AnyObject {
+    /// The connection: pictures and files are kept per source.
+    var sourceID: String { get }
+    func thumbnail(of document: PaperDocument) async -> UIImage?
+    func file(of document: PaperDocument) async throws -> URL
+}
+
+extension PaperStore: DocumentSource {
+    var sourceID: String { connection.id }
+    func thumbnail(of document: PaperDocument) async -> UIImage? { await Thumbnails.image(document, store: self) }
+    func file(of document: PaperDocument) async throws -> URL { try await FileCache.file(of: document, store: self) }
+}
+
 /// The first page of a document, or the symbol of its kind while there is none.
 struct ThumbnailView: View {
     let document: PaperDocument
-    let store: PaperStore
+    let store: any DocumentSource
     var corner: CGFloat = 6
     @State private var image: UIImage?
 
@@ -173,8 +188,8 @@ struct ThumbnailView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .task(id: Thumbnails.key(document, connection: store.connection.id)) {
-            image = await Thumbnails.image(document, store: store)
+        .task(id: "\(store.sourceID)/\(document.id)-\(document.version)") {
+            image = await store.thumbnail(of: document)
         }
         .accessibilityHidden(true)
     }

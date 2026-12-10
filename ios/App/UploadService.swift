@@ -19,6 +19,11 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
 
     private let lock = NSLock()
     private var received: [Int: Data] = [:]
+    /// Items going into a library on a NAS right now (over SMB, while the app is open – no background session for SMB).
+    private var nasRunning: Set<String> = []
+
+    /// What a scan's sidecar names as its writer.
+    static var generator: String { "MatPaper iOS \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")" }
     private var retry: Task<Void, Never>?
 
     lazy var session: URLSession = {
@@ -45,7 +50,10 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
             guard let self else { return }
             let running = Set(tasks.compactMap(\.taskDescription))
             let now = Date()
-            for item in Outbox.items() {
+            self.lock.lock()
+            let nas = self.nasRunning
+            self.lock.unlock()
+            for item in Outbox.items() where !nas.contains(item.id) {
                 switch item.state {
                 case .waiting:
                     if item.byShare, let handed = item.handedAt, now.timeIntervalSince(handed) < Self.shareGrace { continue }
@@ -87,6 +95,10 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
             }
             return
         }
+        if connection.isNAS {
+            startNAS(item, connection)
+            return
+        }
         guard let account = Connections.account(connection) else {
             Outbox.set(item.id) {
                 $0.state = .failed
@@ -113,6 +125,64 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
                 $0.message = error.localizedDescription
             }
         }
+    }
+
+    /// Into the folder `Eingang/` of a library: the file under a free name and its sidecar (title, not reviewed); ThixPaper takes it over from there.
+    private func startNAS(_ item: OutboxItem, _ connection: Connection) {
+        guard let account = Connections.nas(connection) else {
+            Outbox.set(item.id) {
+                $0.state = .failed
+                $0.message = String(localized: "This library is no longer connected.")
+            }
+            return
+        }
+
+        lock.lock()
+        guard nasRunning.insert(item.id).inserted else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        Outbox.set(item.id) {
+            $0.state = .uploading
+            $0.attempts += 1
+            $0.message = nil
+            $0.byShare = false
+            $0.handedAt = Date()
+        }
+        notify()
+        Task {
+            do {
+                let file = Outbox.file(of: item)
+                _ = try await NASShare.with(account) { share in
+                    try await share.putIntoInbox(file, name: item.fileName, title: item.title, generator: Self.generator) { fraction in
+                        Task { @MainActor in UploadQueue.shared.progress[item.id] = fraction }
+                    }
+                }
+                Outbox.set(item.id) {
+                    $0.state = .done
+                    $0.result = "created"
+                    $0.message = nil
+                }
+                Outbox.removeFiles(of: item)
+                Task { @MainActor in self.onFinished?(item) }
+            } catch {
+                let failure = NASError.from(error)
+                Outbox.set(item.id) {
+                    $0.state = failure.isTransient ? .waiting : .failed
+                    $0.message = failure.localizedDescription
+                }
+                if failure.isTransient { scheduleRetry() }
+            }
+            self.finishedNAS(item.id)
+            notify()
+        }
+    }
+
+    private func finishedNAS(_ id: String) {
+        lock.lock()
+        nasRunning.remove(id)
+        lock.unlock()
     }
 
     // MARK: - the session

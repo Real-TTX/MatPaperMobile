@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// the app was left). Below the queue and what went up last.
 struct ScanView: View {
     @Environment(AppModel.self) private var model
-    let store: PaperStore
+    /// The MatPaper or library the scans go into first (the upload sheet may choose another).
+    let connectionID: String
     @State private var camera = false
     @State private var importing = false
     @State private var photos: [PhotosPickerItem] = []
@@ -60,7 +61,7 @@ struct ScanView: View {
                 if !queue.done.isEmpty {
                     Section {
                         ForEach(queue.done.prefix(10)) { item in
-                            if item.connectionID == store.connection.id, let id = item.documentID {
+                            if item.connectionID == connectionID, let id = item.documentID {
                                 Button {
                                     model.route(.document(id))
                                 } label: {
@@ -97,7 +98,7 @@ struct ScanView: View {
                 .ignoresSafeArea()
             }
             .sheet(item: $upload) { source in
-                UploadSheet(source: source, connectionID: store.connection.id)
+                UploadSheet(source: source, connectionID: connectionID)
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .xml, .zip], allowsMultipleSelection: true) { result in
                 switch result {
