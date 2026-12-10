@@ -20,6 +20,7 @@ struct DocumentView: View {
 
     enum Question: Identifiable {
         case delete
+        case block
         case analyze
         var id: Self { self }
     }
@@ -146,6 +147,9 @@ struct DocumentView: View {
                 if me?.canBlock == true {
                     Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); dismiss() } }
                 }
+            case .block:
+                Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); dismiss() } }
+                    .accessibilityIdentifier("confirmBlock")
             case .analyze:
                 Button("Fill the empty fields") { run { document = try await store.analyze(document, overwrite: false) } }
                 Button("Read everything anew") { run { document = try await store.analyze(document, overwrite: true) } }
@@ -158,6 +162,8 @@ struct DocumentView: View {
                 Text(me?.canBlock == true
                      ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
                      : String(localized: "It goes into MatPaper's bin."))
+            case .block:
+                Text("It goes into MatPaper's bin, and an import or upload of the same file is left out from now on.")
             case .analyze:
                 Text("MatPaper reads the type, correspondent, date and invoice number again from the text or the e-invoice data.")
             case nil:
@@ -205,6 +211,14 @@ struct DocumentView: View {
                         }
                         .accessibilityIdentifier("ignore")
                     }
+                }
+                if canDelete && me?.canBlock == true {
+                    Button(role: .destructive) {
+                        asking = .block
+                    } label: {
+                        Label("Delete and block", systemImage: "hand.raised.slash")
+                    }
+                    .accessibilityIdentifier("block")
                 }
             }
         } header: {
@@ -317,6 +331,7 @@ struct DocumentView: View {
     private var questionTitle: String {
         switch asking {
         case .delete: return String(localized: "Delete “\(document.title)”?")
+        case .block: return String(localized: "Delete and block “\(document.title)”?")
         case .analyze: return String(localized: "Analyse again?")
         case nil: return ""
         }

@@ -229,6 +229,33 @@ final class NASStore: DocumentSource {
         return filter
     }
 
+    // MARK: - delete and block (as ThixPaper)
+
+    /// ThixPaper's delete: the file with its sidecar into the trash of the library – with `block` its content first onto the blocklist, so a scan or
+    /// an import with the same file is left out from now on (ThixPaper's "Löschen und sperren"). A line in this iPhone's journal tells the computers.
+    func delete(_ document: PaperDocument, block: Bool) async throws {
+        guard !isNewerFormat else {
+            throw NASError(kind: .other, detail: String(localized: "This library has a newer format: update ThixPaper and this app."))
+        }
+        guard let path = document.path, let file = snapshot.files.first(where: { $0.path == path }) else { return }
+        var hash = file.meta?.contentHash
+        if block && (hash?.count ?? 0) != 64 {
+            hash = try ContentHash.of(try await self.file(of: document))
+        }
+        let entry = hash.map { LibraryBlock(contentHash: $0, name: document.title, originalFileName: file.meta?.originalFileName ?? file.name, blockedBy: LibraryDevice.name) }
+        let stamp = LibraryLayout.trashStamp()
+        let device = LibraryDevice.id
+        try await run { share in
+            if block, let entry { try await share.block([entry]) }
+            try await share.trash(path, stamp: stamp)
+            try? await share.journal([LibraryJournalLine(change: .trashed, path: path, device: LibraryDevice.name)], device: device)
+        }
+        snapshot.files.removeAll { $0.path == path }
+        rebuild()
+        save()
+        WidgetSummary.publish()
+    }
+
     // MARK: - files and pictures
 
     /// The file of a document: kept on the device once opened (a change of the file makes a new copy).

@@ -206,8 +206,25 @@ final class LiveLibraryTests: XCTestCase {
         }
         XCTAssertEqual(second, "Eingang/\((name as NSString).deletingPathExtension) (2).pdf")
 
+        // delete and block the second one, as ThixPaper: into the trash, its content on the blocklist, a line in this iPhone's journal
+        await store.refresh()
+        let blocked = try XCTUnwrap(store.inbox.first { $0.path == second })
+        try await store.delete(blocked, block: true)
+        XCTAssertNil(store.inbox.first { $0.path == second })
+        let hash = try ContentHash.of(pdf)
         try await NASShare.with(account) { share in
-            for file in [path, second] {
+            let stillThere = await share.exists(second)
+            XCTAssertFalse(stillThere, "out of Eingang")
+            let list = try JSONValue.parse(try await share.read(LibraryLayout.blocklist))
+            XCTAssertTrue(list.object?["blocked"]?.array?.contains { $0.object?["contentHash"]?.string == hash } == true, "on the blocklist")
+            let journal = String(decoding: try await share.read("\(LibraryLayout.journal)/\(LibraryDevice.id).jsonl"), as: UTF8.self)
+            XCTAssertTrue(journal.contains("\"Trashed\"") && journal.contains((second as NSString).lastPathComponent), "a line of this iPhone")
+            let batches = try await share.list(LibraryLayout.trash).filter(\.isFolder)
+            XCTAssertFalse(batches.isEmpty, "in the trash")
+        }
+
+        try await NASShare.with(account) { share in
+            for file in [path] {
                 try await share.delete(file)
                 try await share.delete(file + LibraryLayout.sidecarSuffix)
             }
@@ -215,5 +232,31 @@ final class LiveLibraryTests: XCTestCase {
         await store.refresh()
         XCTAssertNil(store.inbox.first { $0.path == path })
         #endif
+    }
+}
+
+/// What the phone writes into a library is ThixPaper's shape.
+final class LibraryWriteTests: XCTestCase {
+    func testABlockAndAJournalLineAsThixPaperWritesThem() throws {
+        let block = LibraryBlock(contentHash: "abc", name: "Werbung", originalFileName: "Werbung.pdf", blockedDate: Date(timeIntervalSince1970: 0), blockedBy: "MatPaper iOS")
+        let object = try XCTUnwrap(block.json.object)
+        XCTAssertEqual(object["id"], .string("abc"), "the hash is the id in a folder library")
+        XCTAssertEqual(object["contentHash"], .string("abc"))
+        XCTAssertEqual(object["name"], .string("Werbung"))
+        XCTAssertEqual(object["originalFileName"], .string("Werbung.pdf"))
+        XCTAssertEqual(object["blockedBy"], .string("MatPaper iOS"))
+        XCTAssertEqual(object["blockedDate"]?.string?.hasPrefix("1970-01-01T00:00:00"), true)
+
+        let line = LibraryJournalLine(time: Date(timeIntervalSince1970: 0), change: .trashed, path: "Eingang/Scan.pdf", device: "MatPaper iOS")
+        let json = try XCTUnwrap(line.json.object)
+        XCTAssertEqual(json["c"], .string("Trashed"))
+        XCTAssertEqual(json["p"], .string("Eingang/Scan.pdf"))
+        XCTAssertEqual(json["d"], .string("MatPaper iOS"))
+        XCTAssertNil(json["f"])
+        XCTAssertNotNil(json["t"]?.string.flatMap(ISO8601DateFormatter().date(from:)))
+
+        XCTAssertEqual(LibraryLayout.trashStamp(Date(timeIntervalSince1970: 0)).count, "yyyy-MM-dd HHmmss".count)
+        XCTAssertTrue(LibraryDevice.id.hasPrefix("iphone-"))
+        XCTAssertEqual(LibraryDevice.id, LibraryDevice.id, "stable")
     }
 }

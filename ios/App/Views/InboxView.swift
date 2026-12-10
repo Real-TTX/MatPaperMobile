@@ -7,6 +7,7 @@ struct InboxView: View {
     let store: PaperStore
     @State private var showIgnored = false
     @State private var deleting: PaperDocument?
+    @State private var blocking: PaperDocument?
     @State private var error: String?
 
     private var me: PaperMe? { store.me }
@@ -53,6 +54,16 @@ struct InboxView: View {
                         }
                     }
                     .swipeActions(edge: .trailing) {
+                        // the most used action of the inbox: delete and block in one swipe (and one question)
+                        if (me?.canBlock ?? false) && document.ownerActions {
+                            Button {
+                                blocking = document
+                            } label: {
+                                Label("Delete and block", systemImage: "hand.raised.slash")
+                            }
+                            .tint(.indigo)
+                            .accessibilityIdentifier("swipeBlock")
+                        }
                         if (me?.canDelete ?? false) && document.ownerActions {
                             // no destructive role: the list would take the row away before the question is answered
                             Button {
@@ -95,20 +106,33 @@ struct InboxView: View {
             }
             .refreshable { await store.refreshInbox() }
             .task { await store.refreshInbox() }
-            .confirmationDialog(Text("Delete “\(deleting?.title ?? "")”?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            .confirmationDialog(questionTitle, isPresented: Binding(get: { deleting != nil || blocking != nil },
+                                                                   set: { if !$0 { deleting = nil; blocking = nil } }),
                                 titleVisibility: .visible) {
-                if let document = deleting {
+                if let document = blocking {
+                    Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true) } }
+                        .accessibilityIdentifier("confirmBlock")
+                } else if let document = deleting {
                     Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false) } }
                     if me?.canBlock == true {
                         Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true) } }
                     }
                 }
             } message: {
-                Text(me?.canBlock == true
-                     ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
-                     : String(localized: "It goes into MatPaper's bin."))
+                if blocking != nil {
+                    Text("It goes into MatPaper's bin, and an import or upload of the same file is left out from now on.")
+                } else {
+                    Text(me?.canBlock == true
+                         ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
+                         : String(localized: "It goes into MatPaper's bin."))
+                }
             }
         }
+    }
+
+    private var questionTitle: String {
+        if let blocking { return String(localized: "Delete and block “\(blocking.title)”?") }
+        return String(localized: "Delete “\(deleting?.title ?? "")”?")
     }
 
     private func canFile(_ document: PaperDocument) -> Bool {

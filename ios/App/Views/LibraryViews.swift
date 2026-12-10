@@ -127,6 +127,9 @@ struct LibraryDocumentsView: View {
 /// What waits in the library: the files of `Eingang/` and those not taken over yet. ThixPaper takes them over (its suggestions, the template).
 struct LibraryInboxView: View {
     let store: NASStore
+    @State private var deleting: PaperDocument?
+    @State private var blocking: PaperDocument?
+    @State private var error: String?
 
     var body: some View {
         NavigationStack {
@@ -138,6 +141,26 @@ struct LibraryInboxView: View {
                             DocumentRow(document: document, store: store)
                         }
                         .accessibilityIdentifier("inboxDocument")
+                        .swipeActions(edge: .trailing) {
+                            // ThixPaper's "Löschen und sperren": the trash of the library, the content on its blocklist
+                            Button {
+                                blocking = document
+                            } label: {
+                                Label("Delete and block", systemImage: "hand.raised.slash")
+                            }
+                            .tint(.indigo)
+                            .accessibilityIdentifier("swipeBlock")
+                            Button {
+                                deleting = document
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            .tint(.red)
+                        }
+                    }
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
                     }
                 } footer: {
                     if !store.inbox.isEmpty {
@@ -162,6 +185,46 @@ struct LibraryInboxView: View {
                 }
             }
             .refreshable { await store.refresh() }
+            .libraryDeleteQuestion(store: store, deleting: $deleting, blocking: $blocking, error: $error)
+        }
+    }
+}
+
+extension View {
+    /// The question before a delete of a library's document: into its trash, or into the trash with its content on the blocklist.
+    func libraryDeleteQuestion(store: NASStore, deleting: Binding<PaperDocument?>, blocking: Binding<PaperDocument?>, error: Binding<String?>,
+                               then: @escaping () -> Void = {}) -> some View {
+        let title = blocking.wrappedValue.map { String(localized: "Delete and block “\($0.title)”?") }
+            ?? String(localized: "Delete “\(deleting.wrappedValue?.title ?? "")”?")
+        return confirmationDialog(title, isPresented: Binding(get: { deleting.wrappedValue != nil || blocking.wrappedValue != nil },
+                                                              set: { if !$0 { deleting.wrappedValue = nil; blocking.wrappedValue = nil } }),
+                                  titleVisibility: .visible) {
+            let document = blocking.wrappedValue ?? deleting.wrappedValue
+            let blocks = blocking.wrappedValue != nil
+            if let document {
+                if !blocks {
+                    Button("Move to the trash", role: .destructive) { LibraryDelete.run(store, document, block: false, error: error, then: then) }
+                }
+                Button("Delete and block", role: .destructive) { LibraryDelete.run(store, document, block: true, error: error, then: then) }
+                    .accessibilityIdentifier("confirmBlock")
+            }
+        } message: {
+            Text("It goes into the trash of the library. “Delete and block” also keeps a scan or an import of ThixPaper from bringing the same file in again.")
+        }
+    }
+}
+
+enum LibraryDelete {
+    @MainActor
+    static func run(_ store: NASStore, _ document: PaperDocument, block: Bool, error message: Binding<String?>, then: @escaping () -> Void) {
+        message.wrappedValue = nil
+        Task {
+            do {
+                try await store.delete(document, block: block)
+                then()
+            } catch {
+                message.wrappedValue = error.localizedDescription
+            }
         }
     }
 }
@@ -170,6 +233,9 @@ struct LibraryInboxView: View {
 struct LibraryDocumentView: View {
     let document: PaperDocument
     let store: NASStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var deleting: PaperDocument?
+    @State private var blocking: PaperDocument?
     @State private var preview: URL?
     @State private var opening = false
     @State private var sharing: [Any]?
@@ -261,7 +327,26 @@ struct LibraryDocumentView: View {
             } header: {
                 Text("Details")
             } footer: {
-                Text("Filing and editing happen in ThixPaper; the iPhone reads the library.")
+                Text("Filing and editing happen in ThixPaper.")
+            }
+
+            if !store.isNewerFormat {
+                Section {
+                    Button(role: .destructive) {
+                        blocking = document
+                    } label: {
+                        Label("Delete and block", systemImage: "hand.raised.slash")
+                    }
+                    .accessibilityIdentifier("block")
+                    Button(role: .destructive) {
+                        deleting = document
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .accessibilityIdentifier("delete")
+                } footer: {
+                    Text("Into the trash of the library, as ThixPaper does; ThixPaper brings it back or empties the trash.")
+                }
             }
 
             if let error {
@@ -296,6 +381,7 @@ struct LibraryDocumentView: View {
                     .presentationDetents([.medium, .large])
             }
         }
+        .libraryDeleteQuestion(store: store, deleting: $deleting, blocking: $blocking, error: $error) { dismiss() }
     }
 
     private func open() {

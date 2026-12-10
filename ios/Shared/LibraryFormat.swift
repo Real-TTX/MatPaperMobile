@@ -15,6 +15,17 @@ enum LibraryLayout {
     static let manifest = ".thixpaper/library.json"
     static let catalog = ".thixpaper/catalog.json"
     static let searches = ".thixpaper/searches"
+    static let trash = ".thixpaper/trash"
+    static let blocklist = ".thixpaper/blocklist.json"
+    static let journal = ".thixpaper/journal"
+
+    /// The folder of one delete in the trash (ThixPaper's `TrashStampFormat`, the local time).
+    static func trashStamp(_ date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HHmmss"
+        return formatter.string(from: date)
+    }
 
     /// `.thixpaper/cache/6d/6d20….png` – ThixPaper's thumbnail of a content, shared by every computer.
     static func thumbnail(_ hash: String) -> String { "\(dataFolder)/cache/\(hash.prefix(2))/\(hash).png" }
@@ -253,4 +264,60 @@ enum ContentHash {
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// An entry of `.thixpaper/blocklist.json` (ThixPaper's `BlockedEntry`, camelCase): the content an import or the inbox leaves out from now on.
+struct LibraryBlock: Sendable {
+    var contentHash: String
+    var name: String
+    var originalFileName: String?
+    var blockedDate = Date()
+    var blockedBy: String
+
+    var json: JSONValue {
+        var object: [String: JSONValue] = [
+            "id": .string(contentHash),
+            "contentHash": .string(contentHash),
+            "name": .string(name),
+            "blockedDate": .string(ISO8601DateFormatter.withFraction.string(from: blockedDate)),
+            "blockedBy": .string(blockedBy),
+        ]
+        if let originalFileName { object["originalFileName"] = .string(originalFileName) }
+        return .object(object)
+    }
+}
+
+/// A line of a device's journal (ThixPaper's `JournalEntry`: `t` the time, `c` the change, `p` the path, `f` from, `d` the device's name).
+struct LibraryJournalLine: Sendable {
+    enum Change: String, Sendable {
+        case document = "Document", added = "Added", moved = "Moved", trashed = "Trashed", restored = "Restored"
+    }
+
+    var time = Date()
+    var change: Change
+    var path: String
+    var from: String?
+    var device: String
+
+    var json: JSONValue {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = .current
+        var object: [String: JSONValue] = ["t": .string(formatter.string(from: time)), "c": .string(change.rawValue), "p": .string(path), "d": .string(device)]
+        if let from { object["f"] = .string(from) }
+        return .object(object)
+    }
+}
+
+/// This iPhone in the journals of the libraries: a stable id (its own journal file, never another computer's) and a name for people.
+enum LibraryDevice {
+    static var id: String {
+        let key = "library.device"
+        if let id = AppGroup.defaults.string(forKey: key) { return id }
+        let id = "iphone-" + UUID().uuidString.prefix(8).lowercased()
+        AppGroup.defaults.set(id, forKey: key)
+        return id
+    }
+
+    static let name = "MatPaper iOS"
 }

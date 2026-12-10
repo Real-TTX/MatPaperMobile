@@ -144,3 +144,48 @@ final class LiveMatPaperTests: XCTestCase {
         XCTAssertFalse(store.inbox.contains { $0.id == id })
     }
 }
+
+/// "Delete and block" from the inbox against the test MatPaper: the document into the bin, its content on MatPaper's blocklist (lifted again after).
+@MainActor
+final class LiveBlockTests: XCTestCase {
+    func testDeleteAndBlockPutsTheContentOnTheBlocklist() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["MATPAPER_SERVER"].flatMap({ $0.isEmpty ? nil : MatServer.normalize($0) }),
+              let token = environment["MATPAPER_TOKEN"], !token.isEmpty else {
+            throw XCTSkip("no test MatPaper")
+        }
+        Connections.setToken(token, for: "live-block")
+        let store = PaperStore(connection: Connection(id: "live-block", name: "Test", server: server.absoluteString, accountName: nil))
+        defer {
+            store.forget()
+            AppGroup.keychain.delete("token.live-block")
+        }
+        await store.refresh()
+        let me = try XCTUnwrap(store.me)
+        XCTAssertTrue(me.canBlock, "MatPaper offers block")
+        let api = try XCTUnwrap(store.api)
+
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("block.pdf")
+        #if DEBUG
+        try ScanPDF.make(FakeScan.pages().images, to: pdf)
+        #endif
+        let item = try Outbox.add(file: pdf, fileName: "Block-Test \(Int(Date().timeIntervalSince1970)).pdf", connectionID: "live-block", title: "Werbung", move: true)
+        defer { Outbox.remove(item.id) }
+        let body = try Outbox.writeBody(of: item, sendTitle: true)
+        let (data, response) = try await PaperAPI.session.upload(for: api.uploadRequest(contentType: body.contentType), fromFile: body.url)
+        let id = try XCTUnwrap(Outbox.outcome(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)?.documentID)
+        var document = try await api.document(id)
+        for _ in 0..<60 where document.isReading {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            document = try await api.document(id)
+        }
+        await store.refreshInbox()
+        XCTAssertTrue(store.inbox.contains { $0.id == id })
+
+        try await store.delete(document, block: true)
+        XCTAssertFalse(store.inbox.contains { $0.id == id }, "out of the inbox at once")
+        let blocked = try await api.blocklist()
+        let entry = try XCTUnwrap(blocked.first { $0.contentHash == document.contentHash }, "the content is blocked")
+        try await api.unblock(entry.id)
+    }
+}

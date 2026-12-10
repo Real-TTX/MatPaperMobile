@@ -1,0 +1,309 @@
+@preconcurrency import AVFoundation
+import CoreImage
+import Observation
+import UIKit
+
+/// The camera of the scanner: the picture (AVFoundation), the document found in it live (a few frames a second through `DocumentDetector`, the
+/// outline smoothed), the page taken by itself when it holds still (`AutoCapture`) or by the button – as a photo of the full resolution, the document
+/// found again in it and straightened. On the simulator (DEBUG `MATPAPER_FAKE_CAMERA=1`) a drawn desk with sheets stands in for the camera.
+@MainActor
+@Observable
+final class ScanCamera: NSObject {
+    enum State: Equatable {
+        case starting
+        case running
+        case denied
+        case unavailable
+        case failed(String)
+    }
+
+    private(set) var state = State.starting
+    /// The document in the picture now (normalised, upright), nil when there is none.
+    private(set) var quad: Quad?
+    /// The size of the upright frames, to lay the outline over the picture.
+    private(set) var frameSize = CGSize(width: 3, height: 4)
+    private(set) var holdProgress: Double = 0
+    private(set) var pages: [ScanPage] = []
+    private(set) var busy = false
+    /// Counts the pages taken (the flash of the view).
+    private(set) var shots = 0
+    var automatic = true
+    private(set) var torch = false
+    /// The filter new pages get.
+    var filter = PageFilter.document
+
+    @ObservationIgnored let session = AVCaptureSession()
+    @ObservationIgnored private let photoOutput = AVCapturePhotoOutput()
+    @ObservationIgnored private let videoOutput = AVCaptureVideoDataOutput()
+    @ObservationIgnored private let sessionQueue = DispatchQueue(label: "info.schmoldt.matpaper.scan.session")
+    @ObservationIgnored private let frameQueue = DispatchQueue(label: "info.schmoldt.matpaper.scan.frames")
+    @ObservationIgnored private var device: AVCaptureDevice?
+    @ObservationIgnored private var autoCapture = AutoCapture()
+    @ObservationIgnored private var lastPrint: [UInt8] = []
+    @ObservationIgnored nonisolated(unsafe) private var lastAnalysis = Date.distantPast
+    @ObservationIgnored nonisolated(unsafe) private var analysing = false
+
+    #if DEBUG
+    /// The frame of the simulated camera (shown instead of the preview).
+    private(set) var fakeFrame: UIImage?
+    @ObservationIgnored private var fakeTimer: Timer?
+    @ObservationIgnored private var fakeSheet = 0
+    /// After a page the desk is empty a moment (a hand takes the sheet away), then the next sheet lies there.
+    @ObservationIgnored private var fakeGapUntil = Date.distantPast
+    static var isFake: Bool { ProcessInfo.processInfo.environment["MATPAPER_FAKE_CAMERA"] == "1" }
+    #endif
+
+    init(pages: [ScanPage] = []) {
+        self.pages = pages
+        super.init()
+    }
+
+    // MARK: - start and stop
+
+    func start() async {
+        #if DEBUG
+        if Self.isFake {
+            startFake()
+            return
+        }
+        #endif
+
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            break
+        case .notDetermined:
+            if await !AVCaptureDevice.requestAccess(for: .video) {
+                state = .denied
+                return
+            }
+        default:
+            state = .denied
+            return
+        }
+
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+            state = .unavailable
+            return
+        }
+        self.device = device
+        let session = session, photoOutput = photoOutput, videoOutput = videoOutput
+        videoOutput.setSampleBufferDelegate(self, queue: frameQueue)
+        let configured: Bool = await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                session.beginConfiguration()
+                session.sessionPreset = .photo
+                defer { session.commitConfiguration() }
+                guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input), session.canAddOutput(photoOutput),
+                      session.canAddOutput(videoOutput) else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.addInput(input)
+                session.addOutput(photoOutput)
+                videoOutput.alwaysDiscardsLateVideoFrames = true
+                videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+                session.addOutput(videoOutput)
+                photoOutput.maxPhotoQualityPrioritization = .balanced
+                if let connection = photoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
+                    connection.videoRotationAngle = 90
+                }
+                if (try? device.lockForConfiguration()) != nil {
+                    if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                    if device.isAutoFocusRangeRestrictionSupported { device.autoFocusRangeRestriction = .near }
+                    device.unlockForConfiguration()
+                }
+                continuation.resume(returning: true)
+            }
+        }
+        guard configured else {
+            state = .failed(String(localized: "The camera could not be started."))
+            return
+        }
+        sessionQueue.async { session.startRunning() }
+        state = .running
+    }
+
+    func stop() {
+        #if DEBUG
+        fakeTimer?.invalidate()
+        fakeTimer = nil
+        #endif
+        let session = session
+        sessionQueue.async { if session.isRunning { session.stopRunning() } }
+        setTorch(false)
+    }
+
+    func toggleTorch() {
+        setTorch(!torch)
+    }
+
+    private func setTorch(_ on: Bool) {
+        guard let device, device.hasTorch, (try? device.lockForConfiguration()) != nil else {
+            torch = false
+            return
+        }
+        device.torchMode = on ? .on : .off
+        device.unlockForConfiguration()
+        torch = on
+    }
+
+    // MARK: - what the camera sees
+
+    /// One analysed frame (main actor): the outline smoothed, the hold counted, perhaps the page taken.
+    private func observe(_ found: Quad?, size: CGSize, print: [UInt8]) {
+        frameSize = size
+        lastPrint = print
+        if let found {
+            quad = quad.map { $0.distance(to: found) > 0.15 ? found : $0.blended(with: found, weight: 0.5) } ?? found
+        } else {
+            quad = nil
+        }
+
+        let now = Date()
+        let take = autoCapture.observe(found, print: print, at: now)
+        holdProgress = automatic ? autoCapture.progress(at: now) : 0
+        if take && automatic && !busy {
+            capture()
+        }
+    }
+
+    /// Takes the page now (the button, or the hold).
+    func capture() {
+        guard !busy else { return }
+        busy = true
+        autoCapture.took(quad, print: lastPrint)
+        holdProgress = 0
+        shots += 1
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #if DEBUG
+        if Self.isFake, let frame = fakeFrame {
+            let live = quad
+            Task {
+                let page = await Task.detached(priority: .userInitiated) { ScanPage.from(frame, quad: nil).fallback(live) }.value
+                add(page)
+                fakeSheet += 1
+                fakeGapUntil = Date().addingTimeInterval(0.7)
+            }
+            return
+        }
+        #endif
+        let settings = AVCapturePhotoSettings()
+        settings.photoQualityPrioritization = .balanced
+        photoOutput.capturePhoto(with: settings, delegate: self)
+    }
+
+    private func add(_ page: ScanPage) {
+        pages.append(page.with(filter: filter))
+        busy = false
+    }
+
+    private func failCapture(_ message: String) {
+        busy = false
+        state = .failed(message)
+    }
+
+    func remove(at index: Int) {
+        guard pages.indices.contains(index) else { return }
+        pages.remove(at: index)
+    }
+
+    // MARK: - the simulated camera
+
+    #if DEBUG
+    private func startFake() {
+        state = .running
+        tickFake()
+        fakeTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tickFake() }
+        }
+    }
+
+    private func tickFake() {
+        let frame = FakeCamera.frame(sheet: Date() < fakeGapUntil ? nil : fakeSheet)
+        fakeFrame = frame
+        guard let cgImage = frame.cgImage, !analysing else { return }
+        analysing = true
+        Task.detached(priority: .userInitiated) {
+            let quad = DocumentDetector.detect(in: cgImage, orientation: .up)
+            let print = Fingerprint.of(CIImage(cgImage: cgImage))
+            await MainActor.run {
+                self.analysing = false
+                self.observe(quad, size: CGSize(width: cgImage.width, height: cgImage.height), print: print)
+            }
+        }
+    }
+    #endif
+}
+
+extension ScanPage {
+    /// Nothing found in the photo: the outline the live picture had, else the whole picture.
+    func fallback(_ live: Quad?) -> ScanPage {
+        guard quad == .full, let live else { return self }
+        return with(quad: live)
+    }
+}
+
+extension ScanCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
+    nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        // about eight frames a second are enough for the outline
+        let now = Date()
+        guard !analysing, now.timeIntervalSince(lastAnalysis) > 0.12, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        analysing = true
+        lastAnalysis = now
+        // the back camera delivers landscape frames: `.right` reads them upright (portrait)
+        let quad = DocumentDetector.detect(in: buffer, orientation: .right)
+        let print = Fingerprint.of(CIImage(cvPixelBuffer: buffer).oriented(.right))
+        let size = CGSize(width: CVPixelBufferGetHeight(buffer), height: CVPixelBufferGetWidth(buffer))
+        Task { @MainActor in
+            self.analysing = false
+            self.observe(quad, size: size, print: print)
+        }
+    }
+}
+
+extension ScanCamera: AVCapturePhotoCaptureDelegate {
+    nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        guard error == nil, let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else {
+            let message = error?.localizedDescription ?? String(localized: "The page could not be taken.")
+            Task { @MainActor in self.failCapture(message) }
+            return
+        }
+        Task { @MainActor in
+            let live = self.quad
+            let page = await Task.detached(priority: .userInitiated) { ScanPage.from(image).fallback(live) }.value
+            self.add(page)
+        }
+    }
+}
+
+#if DEBUG
+/// The simulated camera: a dark desk with a white sheet lying a little askew – the invented letter of `FakeScan`, the next sheet after each page.
+enum FakeCamera {
+    /// The desk with sheet `sheet` (nil: the empty desk).
+    static func frame(sheet: Int?) -> UIImage {
+        let pages = FakeScan.pages().images
+        let size = CGSize(width: 1080, height: 1440)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            UIColor(red: 0.24, green: 0.18, blue: 0.13, alpha: 1).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+            // after the last sheet the desk stays empty
+            guard let sheet, sheet < pages.count else { return }
+            let content = pages[sheet]
+            cg.saveGState()
+            cg.translateBy(x: size.width / 2 + 10, y: size.height / 2 + 20)
+            cg.rotate(by: -0.07)
+            let page = CGRect(x: -380, y: -537, width: 760, height: 1074)
+            cg.setShadow(offset: CGSize(width: 0, height: 8), blur: 24, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+            UIColor.white.setFill()
+            cg.fill(page)
+            cg.setShadow(offset: .zero, blur: 0)
+            content.draw(in: page)
+            cg.restoreGState()
+        }
+    }
+}
+#endif
