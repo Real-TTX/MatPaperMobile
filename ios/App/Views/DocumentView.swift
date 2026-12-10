@@ -25,8 +25,12 @@ struct DocumentView: View {
         var id: Self { self }
     }
 
-    init(document: PaperDocument, store: PaperStore) {
+    /// Inside the review of the inbox: where it is, and every decision goes to the review (the next document comes) instead of closing the page.
+    let flow: InboxFlow?
+
+    init(document: PaperDocument, store: PaperStore, flow: InboxFlow? = nil) {
         self.store = store
+        self.flow = flow
         _document = State(initialValue: document)
     }
 
@@ -40,7 +44,7 @@ struct DocumentView: View {
                 Button(action: open) {
                     ThumbnailView(document: document, store: store, corner: 10)
                         .aspectRatio(0.707, contentMode: .fit)
-                        .frame(maxHeight: 360)
+                        .frame(maxHeight: flow == nil ? 420 : 470)
                         .frame(maxWidth: .infinity)
                         .overlay {
                             if opening { ProgressView().controlSize(.large) }
@@ -52,20 +56,39 @@ struct DocumentView: View {
                 .listRowBackground(Color.clear)
             }
 
-            if document.isPending || document.isIgnored {
+            if flow != nil, let error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if flow != nil {
+                // the review: the decisions are in the bar at the bottom; here what helps deciding
+                if document.isReading || (suggestions.map(hasSuggestions) ?? false) || document.storageLocation != nil {
+                    reviewHints
+                }
+            } else if document.isPending || document.isIgnored {
                 inboxSection
             }
 
             Section {
                 LabeledContent("Title", value: document.title)
                 LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? String(localized: "None"))
-                LabeledContent("Correspondent", value: document.correspondent?.name ?? "–")
-                LabeledContent("Document type", value: document.documentType?.name ?? "–")
-                if let project = document.project {
-                    LabeledContent("Project", value: project.name)
-                }
-                if !document.tagList.isEmpty {
-                    LabeledContent("Tags") { TagChips(tags: document.tagList) }
+                if flow == nil {
+                    // each name opens the documents that have it
+                    FilingLinks(document: document) { filter, title in
+                        DocumentResultsView(store: store, filter: filter, title: title)
+                    }
+                } else {
+                    LabeledContent("Correspondent", value: document.correspondent?.name ?? "–")
+                    LabeledContent("Document type", value: document.documentType?.name ?? "–")
+                    if let project = document.project {
+                        LabeledContent("Project", value: project.name)
+                    }
+                    if !document.tagList.isEmpty {
+                        LabeledContent("Tags") { TagChips(tags: document.tagList) }
+                    }
                 }
                 if let number = document.archiveSerialNumber {
                     LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number)")
@@ -107,7 +130,7 @@ struct DocumentView: View {
                 Text("Details")
             }
 
-            if let error {
+            if flow == nil, let error {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red)
@@ -117,21 +140,56 @@ struct DocumentView: View {
         .navigationTitle(Text(verbatim: document.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if canFile && document.deleted != true {
-                    Button("Edit") { editing = .edit }
-                        .accessibilityIdentifier("edit")
+            if let flow {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(verbatim: document.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text("\(flow.position) of \(flow.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("reviewPosition")
+                    }
                 }
-                menu
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        flow.step(-1)
+                    } label: {
+                        Label("Previous", systemImage: "chevron.up")
+                    }
+                    .disabled(flow.position <= 1)
+                    .accessibilityIdentifier("reviewPrevious")
+                    Button {
+                        flow.step(1)
+                    } label: {
+                        Label("Next", systemImage: "chevron.down")
+                    }
+                    .disabled(flow.position >= flow.count)
+                    .accessibilityIdentifier("reviewNext")
+                    menu
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    reviewBar(flow)
+                }
+            } else {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if canFile && document.deleted != true {
+                        Button("Edit") { editing = .edit }
+                            .accessibilityIdentifier("edit")
+                    }
+                    menu
+                }
             }
         }
+        .toolbar(flow == nil ? .automatic : .hidden, for: .tabBar)
         .refreshable { await reload() }
         .task { await reload() }
         .quickLookPreview($preview)
         .sheet(item: $editing) { mode in
             FilingEditor(document: document, store: store, mode: mode) { changed in
                 document = changed
-                if mode == .confirm { dismiss() }
+                if mode == .confirm { finish(.confirmed(changed)) }
             }
         }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
@@ -143,12 +201,12 @@ struct DocumentView: View {
         .confirmationDialog(questionTitle, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
             switch asking {
             case .delete:
-                Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false); dismiss() } }
+                Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false); finish(.deleted(document, blocked: false)) } }
                 if me?.canBlock == true {
-                    Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); dismiss() } }
+                    Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) } }
                 }
             case .block:
-                Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); dismiss() } }
+                Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) } }
                     .accessibilityIdentifier("confirmBlock")
             case .analyze:
                 Button("Fill the empty fields") { run { document = try await store.analyze(document, overwrite: false) } }
@@ -173,6 +231,98 @@ struct DocumentView: View {
     }
 
     // MARK: - parts
+
+    /// A decision is made: in the review the next document comes, else the page closes.
+    private func finish(_ outcome: InboxFlow.Outcome) {
+        if let flow {
+            flow.done(outcome)
+        } else {
+            dismiss()
+        }
+    }
+
+    private func hasSuggestions(_ suggestions: Suggestions) -> Bool {
+        (suggestions.existingCorrespondent.map { $0.id != document.correspondent?.id } ?? false)
+            || !suggestions.correspondents.isEmpty
+            || (suggestions.archiveSerialNumber.map { $0 != document.archiveSerialNumber } ?? false)
+    }
+
+    /// The review: MatPaper still reading, its suggestions (one tap each), where confirming files it.
+    private var reviewHints: some View {
+        Section {
+            if document.isReading {
+                Label("MatPaper is still reading the text …", systemImage: "text.viewfinder")
+                    .foregroundStyle(.secondary)
+            }
+            if let suggestions, canFile {
+                suggestionRows(suggestions)
+            }
+            if let location = document.storageLocation {
+                LabeledContent("Will be filed in", value: location.name)
+            }
+        } header: {
+            Text("Inbox")
+        }
+    }
+
+    /// The decisions of the review, in reach of the thumb: delete and block · ignore · edit · confirm.
+    @ViewBuilder
+    private func reviewBar(_ flow: InboxFlow) -> some View {
+        if canDelete && me?.canBlock == true {
+            Button {
+                asking = .block
+            } label: {
+                Label("Delete and block", systemImage: "hand.raised.slash")
+            }
+            .accessibilityIdentifier("block")
+        } else if canDelete {
+            Button {
+                asking = .delete
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .accessibilityIdentifier("delete")
+        }
+        if canFile && me?.hasInbox == true && document.mayBeIgnored {
+            Button {
+                run {
+                    try await store.ignore(document)
+                    flow.done(.ignored(document))
+                }
+            } label: {
+                Label("Ignore", systemImage: "eye.slash")
+            }
+            .accessibilityIdentifier("ignore")
+        }
+        Spacer()
+        if canFile {
+            Button {
+                editing = .confirm
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .disabled(document.isReading)
+            .accessibilityIdentifier("confirm")
+            Button {
+                run {
+                    let filed = try await store.confirm(document, location: nil)
+                    flow.done(.confirmed(filed))
+                }
+            } label: {
+                // the text too: the bar of iOS 26 shows only the symbol of a Label
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark")
+                    Text("Confirm")
+                }
+                .font(.headline)
+                .padding(.horizontal, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(MatTheme.paperGreen)
+            .disabled(document.isReading || busy)
+            .accessibilityIdentifier("confirmNow")
+        }
+    }
 
     private var inboxSection: some View {
         Section {
@@ -203,7 +353,7 @@ struct DocumentView: View {
                     }
                     .disabled(document.isReading)
                     .accessibilityIdentifier("confirm")
-                    if me?.hasInbox == true {
+                    if me?.hasInbox == true && document.mayBeIgnored {
                         Button {
                             run { try await store.ignore(document); dismiss() }
                         } label: {

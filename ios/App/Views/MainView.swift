@@ -33,7 +33,7 @@ struct RootView: View {
     }
 }
 
-/// The tabs: Documents · Inbox · Scan · Settings.
+/// The tabs: Documents · Inbox · Scan · Tasks (an administrator of a MatPaper with `tasks`) · Settings.
 struct MainView: View {
     @Environment(AppModel.self) private var model
     let store: PaperStore
@@ -51,6 +51,12 @@ struct MainView: View {
             ScanView(connectionID: store.connection.id)
                 .tabItem { Label("Scan", systemImage: "doc.viewfinder") }
                 .tag(MainTab.scan)
+            if store.me?.managesTasks == true {
+                // MatPaper's imports and exports – for an administrator (ThixPaper's page Aufgaben › In MatPaper)
+                TasksView(store: store)
+                    .tabItem { Label("Tasks", systemImage: "arrow.triangle.2.circlepath") }
+                    .tag(MainTab.tasks)
+            }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(MainTab.settings)
@@ -111,11 +117,13 @@ struct StatusBanner: View {
 struct DocumentRow: View {
     let document: PaperDocument
     let store: any DocumentSource
+    /// "Im Eingang" – not in the inbox itself, where every row is.
+    var marksInbox = true
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ThumbnailView(document: document, store: store)
-                .frame(width: 46, height: 62)
+                .frame(width: 56, height: 76)
             VStack(alignment: .leading, spacing: 3) {
                 Text(document.title)
                     .font(.headline)
@@ -127,7 +135,7 @@ struct DocumentRow: View {
                 if !document.tagList.isEmpty {
                     TagChips(tags: document.tagList, limit: 3)
                 }
-                if document.isPending {
+                if document.isPending && marksInbox {
                     HStack(spacing: 4) {
                         Image(systemName: "tray")
                         Text("In the inbox")

@@ -165,12 +165,14 @@ final class PaperStore {
 
     /// A document as MatPaper answered it: into every list it belongs to, out of the others.
     func take(_ document: PaperDocument) {
+        // a document changed in the inbox keeps its place there (the review goes on with the one below it)
+        let place = snapshot.inbox.firstIndex { $0.id == document.id }
         snapshot.inbox.removeAll { $0.id == document.id }
         snapshot.ignored.removeAll { $0.id == document.id }
         if document.deleted == true {
             snapshot.recent.removeAll { $0.id == document.id }
         } else if document.isPending {
-            snapshot.inbox.insert(document, at: 0)
+            snapshot.inbox.insert(document, at: min(place ?? 0, snapshot.inbox.count))
             replaceInRecent(document)
         } else if document.isIgnored {
             snapshot.ignored.insert(document, at: 0)
@@ -193,6 +195,14 @@ final class PaperStore {
         guard let index = snapshot.recent.firstIndex(where: { $0.id == document.id }) else { return false }
         snapshot.recent[index] = document
         return true
+    }
+
+    /// A document of the inbox put at a place (an undo of the review puts it back where it stood).
+    func moveInInbox(_ id: Int64, to place: Int) {
+        guard let index = snapshot.inbox.firstIndex(where: { $0.id == id }) else { return }
+        let document = snapshot.inbox.remove(at: index)
+        snapshot.inbox.insert(document, at: min(max(place, 0), snapshot.inbox.count))
+        save()
     }
 
     func dropped(_ id: Int64) {

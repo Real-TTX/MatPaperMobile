@@ -46,7 +46,7 @@ enum AppRoute: Equatable {
 }
 
 enum MainTab: String, Hashable {
-    case documents, inbox, scan, settings
+    case documents, inbox, scan, tasks, settings
 }
 
 /// The connections, the MatPaper shown with its store, the queue of uploads and where the links lead.

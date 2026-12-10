@@ -38,7 +38,11 @@ struct PaperMe: Codable, Equatable, Sendable {
         case filing, delete, thumbnail, inbox, block, trash, names, share
         case uploadFiling = "upload-filing"
         case webView = "web-view"
+        case tasks
     }
+
+    /// An administrator whose MatPaper has the imports, exports and their history in the API (`/api/v1/tasks`).
+    var managesTasks: Bool { has(.tasks) }
 
     var canFile: Bool { canWrite && has(.filing) }
     var canDelete: Bool { canWrite && has(.delete) }
@@ -101,6 +105,9 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     var storageLocation: Named?
     var owner: Named?
     var isCommon: Bool?
+    /// Its file still waits in MatPaper's staging area (an upload, a scan, an import): confirmed or deleted, never ignored (MatPaper answers 409).
+    /// nil = an older MatPaper that does not say.
+    var isStaged: Bool?
     var canEdit: Bool?
     var isOwner: Bool?
     var deleted: Bool?
@@ -110,6 +117,8 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     var tagList: [Named] { tags ?? [] }
     var isPending: Bool { review == "pending" }
     var isIgnored: Bool { review == "ignored" }
+    /// Only a document of the inbox a storage search found can be ignored, not one whose file waits in the staging area.
+    var mayBeIgnored: Bool { isPending && isStaged != true }
     var isReading: Bool { processing == "queued" || processing == "running" }
     var isPDF: Bool { contentType == "application/pdf" || fileName?.lowercased().hasSuffix(".pdf") == true }
     /// What may be changed: `canEdit` of a newer MatPaper; an older one says nothing (the server decides).
