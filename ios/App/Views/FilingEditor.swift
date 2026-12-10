@@ -137,6 +137,8 @@ struct FilingEditor: View {
                     if draft.hasDate {
                         DatePicker("Date", selection: $draft.date, displayedComponents: .date)
                     }
+                } header: {
+                    Text("Title")
                 }
 
                 Section {
@@ -189,7 +191,7 @@ struct FilingEditor: View {
                     }
                 }
             }
-            .navigationTitle(mode == .confirm ? Text("Confirm") : Text("Edit"))
+            .navigationTitle(mode == .confirm ? Text("Check") : Text("Edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -44,6 +44,10 @@ struct LibraryDocumentsView: View {
                         .font(.footnote)
                         .foregroundStyle(.orange)
                 }
+                if filter.text.isEmpty && filter.isEmpty {
+                    BrowseBar(filter: $filter, names: store.names)
+                }
+                NameSuggestions(filter: $filter, names: store.names)
                 if !filter.isEmpty {
                     ActiveFilters(filter: $filter)
                 }
@@ -138,7 +142,7 @@ struct LibraryInboxView: View {
                 Section {
                     ForEach(store.query(DocumentFilter(), pending: true)) { document in
                         NavigationLink(value: document) {
-                            DocumentRow(document: document, store: store)
+                            DocumentRow(document: document, store: store, marksInbox: false)
                         }
                         .accessibilityIdentifier("inboxDocument")
                         .swipeActions(edge: .trailing) {
@@ -269,13 +273,9 @@ struct LibraryDocumentView: View {
             Section {
                 LabeledContent("Title", value: document.title)
                 LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? String(localized: "None"))
-                LabeledContent("Correspondent", value: document.correspondent?.name ?? "–")
-                LabeledContent("Document type", value: document.documentType?.name ?? "–")
-                if let project = document.project {
-                    LabeledContent("Project", value: project.name)
-                }
-                if !document.tagList.isEmpty {
-                    LabeledContent("Tags") { TagChips(tags: document.tagList) }
+                // each name opens the documents of the library that have it
+                FilingLinks(document: document) { filter, title in
+                    LibraryResultsView(store: store, filter: filter, title: title)
                 }
                 if let number = document.archiveSerialNumber {
                     LabeledContent("Archive number", value: "ASN \(String(format: "%05lld", number))")

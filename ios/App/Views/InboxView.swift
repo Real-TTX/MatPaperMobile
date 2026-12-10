@@ -31,8 +31,17 @@ struct InboxView: View {
                         .foregroundStyle(.red)
                 }
                 ForEach(list) { document in
-                    NavigationLink(value: document) {
-                        DocumentRow(document: document, store: store)
+                    // a document waiting opens the review: after each decision the next one comes
+                    Group {
+                        if document.isPending {
+                            NavigationLink(value: InboxReviewRoute(id: document.id)) {
+                                DocumentRow(document: document, store: store, marksInbox: false)
+                            }
+                        } else {
+                            NavigationLink(value: document) {
+                                DocumentRow(document: document, store: store, marksInbox: false)
+                            }
+                        }
                     }
                     .accessibilityIdentifier("inboxDocument")
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -73,7 +82,7 @@ struct InboxView: View {
                             }
                             .tint(.red)
                         }
-                        if canFile(document) && document.isPending && me?.hasInbox == true {
+                        if canFile(document) && document.mayBeIgnored && me?.hasInbox == true {
                             Button {
                                 run { try await store.ignore(document) }
                             } label: {
@@ -99,9 +108,20 @@ struct InboxView: View {
             .navigationDestination(for: PaperDocument.self) { document in
                 DocumentView(document: document, store: store)
             }
+            .navigationDestination(for: InboxReviewRoute.self) { route in
+                InboxReviewView(store: store, start: store.inbox.first { $0.id == route.id } ?? store.inbox.first)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ConnectionSwitcher()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if !showIgnored, let first = store.inbox.first {
+                        NavigationLink(value: InboxReviewRoute(id: first.id)) {
+                            Label("Review one by one", systemImage: "play.rectangle.on.rectangle")
+                        }
+                        .accessibilityIdentifier("reviewAll")
+                    }
                 }
             }
             .refreshable { await store.refreshInbox() }

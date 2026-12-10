@@ -23,6 +23,10 @@ struct DocumentsView: View {
         NavigationStack(path: $path) {
             List {
                 StatusBanner(store: store)
+                if query.filter.text.isEmpty && query.filter.isEmpty {
+                    BrowseBar(filter: $query.filter, names: store.nameLists)
+                }
+                NameSuggestions(filter: $query.filter, names: store.nameLists)
                 if !query.filter.isEmpty {
                     ActiveFilters(filter: $query.filter)
                 }

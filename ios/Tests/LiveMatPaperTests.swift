@@ -189,3 +189,69 @@ final class LiveBlockTests: XCTestCase {
         try await api.unblock(entry.id)
     }
 }
+
+/// MatPaper's tasks against the test MatPaper (the key of admin@example.com, an administrator): a rule of its own is made, switched off and on,
+/// run, found in the history with its log, tried dry, started over and deleted again.
+@MainActor
+final class LiveTaskTests: XCTestCase {
+    func testARuleIsRunSwitchedAndFoundInTheHistory() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["MATPAPER_SERVER"].flatMap({ $0.isEmpty ? nil : MatServer.normalize($0) }),
+              let token = environment["MATPAPER_TOKEN"], !token.isEmpty else {
+            throw XCTSkip("no test MatPaper")
+        }
+        let api = PaperAccount(connectionID: "live-tasks", server: server, token: token).api
+        let me = try await api.me()
+        guard me.managesTasks else { throw XCTSkip("the test MatPaper has no task API") }
+
+        // a rule of the test's own (MatPaper's create is not in the app: the forms stay in the browser)
+        let body = JSONValue.object([
+            "name": .string("Live-Test \(UUID().uuidString.prefix(6))"), "type": .string("filesystem"), "enabled": .bool(true), "cron": .string("0 4 * * *"),
+            "filesystem": .object(["sourcePath": .string("/data/live-test-empty"), "pattern": .string("*.pdf"), "postAction": .string("none")]),
+        ]).encoded()
+        let (data, _) = try await api.client.send(api.client.request("tasks/imports", method: "POST", json: body))
+        let made = try MatClient.decoder.decode(ImportRule.self, from: data)
+        addTeardownBlock { _ = try? await api.client.send(api.client.request("tasks/imports/\(made.id)", method: "DELETE")) }
+
+        let rules = try await api.importRules()
+        XCTAssertTrue(rules.contains { $0.id == made.id && $0.enabled })
+        XCTAssertEqual(CronText.describe(made.cron), String(localized: "Daily at \(Self.time(4, 0))"))
+
+        try await api.setEnabled(.import, made.id, false)
+        let off = try await api.importRule(made.id)
+        XCTAssertFalse(off.enabled)
+        try await api.setEnabled(.import, made.id, true)
+        let on = try await api.importRule(made.id)
+        XCTAssertTrue(on.enabled)
+
+        try await api.runTask(.import, made.id)
+        var rule = try await api.importRule(made.id)
+        for _ in 0..<30 where rule.isBusy || rule.lastRun == nil {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            rule = try await api.importRule(made.id)
+        }
+        let last = try XCTUnwrap(rule.lastRun, "the run is recorded")
+        XCTAssertNotEqual(last.state, "running")
+
+        let runs = try await api.taskRuns(of: .import, made.id)
+        let run = try XCTUnwrap(runs.first)
+        let history = try await api.history(page: 1, pageSize: 50)
+        XCTAssertTrue(history.items.contains { $0.id == run.id }, "the history has the run")
+        let detail = try await api.taskRun(run.id)
+        XCTAssertEqual(detail.taskName, made.name)
+        XCTAssertNotNil(detail.started)
+
+        let preview = try await api.previewImport(made.id)
+        XCTAssertTrue(preview.ok || preview.error != nil, "the dry run answers (the folder may not exist)")
+        _ = try? await api.resetTask(.import, made.id)
+        let documents = try await api.importedDocuments(of: .import, made.id)
+        XCTAssertEqual(documents.total, 0)
+        _ = try await api.importGroups()
+        _ = try await api.exportTasks()
+    }
+
+    private static func time(_ hour: Int, _ minute: Int) -> String {
+        let date = Calendar.current.date(from: DateComponents(hour: hour, minute: minute)) ?? Date()
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+}

@@ -93,6 +93,36 @@ final class ScreenshotTests: XCTestCase {
         closeSearch(app)
         sleep(1)
 
+        // a tag by typing: the names that match are offered above the results, a tap filters by it
+        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.typeText("Steu")
+        let suggestion = app.buttons.matching(NSPredicate(format: "identifier == 'nameSuggestion' AND label CONTAINS 'Steuer'")).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5), "Steuer is offered as a tag")
+        sleep(1)
+        shot(app, "11b-search-names" + suffix)
+        suggestion.tap()
+        let tagChip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Filter Steuer'")).firstMatch
+        XCTAssertTrue(tagChip.waitForExistence(timeout: 5), "the tag became a filter")
+        sleep(2)
+        shot(app, "11c-tag-filtered" + suffix)
+        tagChip.tap()
+        closeSearch(app)
+        sleep(1)
+
+        // browsing the tags: every tag with its number of documents
+        let browse = app.buttons["browse-tag"].firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 5), "the bar above the list")
+        browse.tap()
+        let tagRow = app.buttons.matching(NSPredicate(format: "identifier == 'browseName' AND label CONTAINS 'Haus'")).firstMatch
+        XCTAssertTrue(tagRow.waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "12a-browse-tags" + suffix)
+        tagRow.tap()
+        let hausChip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Filter Haus'")).firstMatch
+        XCTAssertTrue(hausChip.waitForExistence(timeout: 5))
+        hausChip.tap()
+        sleep(1)
+
         // the filter: a correspondent
         app.buttons["filter"].tap()
         XCTAssertTrue(app.navigationBars["Filter"].waitForExistence(timeout: 5))
@@ -149,9 +179,17 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
         shot(app, "20-inbox" + suffix)
         waiting.tap()
-        XCTAssertTrue(app.buttons["confirm"].waitForExistence(timeout: 10))
+        // the review: one document after the other, the decisions in the bar at the bottom
+        XCTAssertTrue(app.buttons["confirmNow"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["confirm"].exists && app.buttons["block"].exists, "the bar of the review")
+        let position = app.staticTexts["reviewPosition"]
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        XCTAssertTrue(position.label.hasPrefix("1 von"), position.label)
         sleep(2)
-        shot(app, "21-inbox-document" + suffix)
+        shot(app, "21-inbox-review" + suffix)
+        app.buttons["reviewNext"].tap()
+        expectation(for: NSPredicate(format: "label BEGINSWITH '2 von'"), evaluatedWith: position)
+        waitForExpectations(timeout: 5)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // scanning: the tab opens the scanner, which takes two sheets by itself
@@ -192,7 +230,7 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(scanned.waitForExistence(timeout: 20))
             scanned.tap()
             let confirm = app.buttons["confirm"]
-            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10), "the review opens on it")
             for _ in 0..<30 where !confirm.isEnabled {
                 sleep(1)
                 app.swipeDown()
@@ -205,7 +243,7 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
             app.navigationBars.buttons.element(boundBy: 0).tap()
 
-            // the most used action of the inbox: a swipe, "Löschen und sperren", one question – and it is gone (the test MatPaper keeps nothing)
+            // the most used action of the inbox: a swipe offers "Löschen und sperren" (photographed, the question cancelled) …
             let waiting = app.buttons.matching(NSPredicate(format: "identifier == 'inboxDocument' AND label CONTAINS 'Grünfink'")).firstMatch
             XCTAssertTrue(waiting.waitForExistence(timeout: 10))
             waiting.swipeLeft()
@@ -218,11 +256,31 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(sure.waitForExistence(timeout: 5), "the question")
             sleep(1)
             shot(app, "35-block-question" + suffix)
-            sure.tap()
-            let gone = NSPredicate(format: "exists == false")
-            expectation(for: gone, evaluatedWith: waiting)
-            waitForExpectations(timeout: 15)
+            // iOS 26 asks in a popover without Abbrechen: a tap beside it closes it
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+            XCTAssertFalse(sure.waitForExistence(timeout: 2), "the question is closed")
             sleep(1)
+
+            // … and in the review it is the first button of the bar: deleted and blocked, the next document comes at once with a line
+            let scans = app.buttons.matching(NSPredicate(format: "identifier == 'inboxDocument' AND label CONTAINS 'Grünfink'"))
+            let before = scans.count
+            waiting.tap()
+            XCTAssertTrue(app.buttons["block"].waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["ignore"].exists, "an upload waits in the staging area: MatPaper cannot ignore it")
+            let count = app.staticTexts["reviewPosition"].label
+            app.buttons["block"].tap()
+            let blockSure = app.buttons["confirmBlock"].firstMatch
+            XCTAssertTrue(blockSure.waitForExistence(timeout: 5))
+            blockSure.tap()
+            let notice = app.descendants(matching: .any).matching(identifier: "reviewNotice").firstMatch
+            if !notice.waitForExistence(timeout: 15) { shot(app, "22-failed") }
+            XCTAssertTrue(notice.exists, "the line after a decision")
+            sleep(1)
+            shot(app, "22-inbox-review-next" + suffix)
+            XCTAssertNotEqual(app.staticTexts["reviewPosition"].firstMatch.exists ? app.staticTexts["reviewPosition"].label : "", count, "one fewer: the next document")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            sleep(1)
+            XCTAssertEqual(scans.count, before - 1, "gone from the inbox (the test MatPaper keeps it on its blocklist)")
         } else {
             app.buttons["Abbrechen"].firstMatch.tap()
         }
@@ -235,6 +293,36 @@ final class ScreenshotTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "connection").firstMatch.tap()
         sleep(2)
         shot(app, "41-connection" + suffix)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // MatPaper's tasks (an administrator): the rules, one of them, the history with a log, the exports
+        tab(app, "Aufgaben")
+        let scanner = app.buttons.matching(NSPredicate(format: "identifier == 'importRule' AND label CONTAINS 'Scanner'")).firstMatch
+        XCTAssertTrue(scanner.waitForExistence(timeout: 10), "the seeded rules")
+        sleep(1)
+        shot(app, "70-tasks" + suffix)
+        scanner.tap()
+        XCTAssertTrue(app.buttons["runTask"].waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "71-task-rule" + suffix)
+        if writes {
+            app.buttons["runTask"].tap()
+            sleep(3)
+        }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.segmentedControls["tasksPart"].buttons["Verlauf"].tap()
+        let run = app.buttons.matching(identifier: "taskRun").firstMatch
+        XCTAssertTrue(run.waitForExistence(timeout: 10), "the history")
+        sleep(1)
+        shot(app, "72-task-history" + suffix)
+        run.tap()
+        sleep(2)
+        shot(app, "73-task-log" + suffix)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.segmentedControls["tasksPart"].buttons["Export"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "exportTask").firstMatch.waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "74-task-exports" + suffix)
     }
 
     /// The widgets in their sizes (the gallery of the app: the simulator cannot place widgets by script).
