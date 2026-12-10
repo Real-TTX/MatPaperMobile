@@ -200,7 +200,6 @@
 "Folder" = "Ordner";
 "Changed" = "Geändert";
 "ThixPaper has not read its text yet." = "ThixPaper hat seinen Text noch nicht gelesen.";
-"Filing and editing happen in ThixPaper; the iPhone reads the library." = "Ablegen und Bearbeiten geschieht in ThixPaper; das iPhone liest die Bibliothek.";
 "This document was not opened on this iPhone before: it needs the NAS." = "Dieses Dokument wurde auf diesem iPhone noch nicht geöffnet: Dafür braucht es das NAS.";
 "nas.local" = "nas.local";
 "User" = "Benutzer";
@@ -224,3 +223,56 @@
 "Save the password" = "Passwort sichern";
 "Open a library on a NAS" = "Bibliothek auf einem NAS öffnen";
 "A library of ThixPaper in a folder of your NAS – no server: read it and scan into its inbox." = "Eine Bibliothek von ThixPaper in einem Ordner deines NAS – kein Server: lesen und in ihren Eingang scannen.";
+
+/* the scanner and the page editor */
+"Look" = "Aussehen";
+"Turn left" = "Links";
+"Turn right" = "Rechts";
+"Find again" = "Erkennen";
+"Whole photo" = "Ganz";
+"Corners" = "Ecken";
+"Preview" = "Vorschau";
+"Edit the page" = "Seite bearbeiten";
+"Done" = "Fertig";
+"Top left corner" = "Ecke oben links";
+"Top right corner" = "Ecke oben rechts";
+"Bottom right corner" = "Ecke unten rechts";
+"Bottom left corner" = "Ecke unten links";
+"The camera could not be started." = "Die Kamera ließ sich nicht starten.";
+"The page could not be taken." = "Die Seite konnte nicht aufgenommen werden.";
+"Document" = "Dokument";
+"Photo" = "Foto";
+"Gray" = "Graustufen";
+"Black and white" = "Schwarz-Weiß";
+"Discard the scan?" = "Scan verwerfen?";
+"Keep scanning" = "Weiter scannen";
+"Light" = "Licht";
+"Auto" = "Auto";
+"Manual" = "Manuell";
+"Takes a page by itself when it holds still" = "Nimmt eine Seite von selbst auf, sobald sie stillhält";
+"MatPaper may not use the camera: allow it in the settings of iOS." = "MatPaper darf die Kamera nicht nutzen: Erlaube es in den Einstellungen von iOS.";
+"This device has no camera. Take the file from Files or Photos." = "Dieses Gerät hat keine Kamera. Nimm die Datei aus Dateien oder Fotos.";
+"Starting the camera …" = "Kamera startet …";
+"Taking the page …" = "Seite wird aufgenommen …";
+"Hold the camera over the document" = "Halte die Kamera über das Dokument";
+"Tap the shutter" = "Tippe auf den Auslöser";
+"Hold still …" = "Stillhalten …";
+"Next page – or Done" = "Nächste Seite – oder Fertig";
+"Take the page" = "Seite aufnehmen";
+"More pages" = "Weitere Seiten";
+"Page %lld" = "Seite %lld";
+"Move left" = "Nach links";
+"Move right" = "Nach rechts";
+"Delete the page" = "Seite löschen";
+"Open the camera with the tab" = "Kamera mit dem Tab öffnen";
+"Take pages by themselves" = "Seiten von selbst aufnehmen";
+"Look of new pages" = "Aussehen neuer Seiten";
+"The camera finds the document, outlines it and takes it once it holds still; every page can be cut, turned and changed before the upload." = "Die Kamera erkennt das Dokument, umrandet es und nimmt es auf, sobald es stillhält; jede Seite lässt sich vor dem Hochladen zuschneiden, drehen und ändern.";
+
+/* delete and block */
+"It goes into MatPaper's bin, and an import or upload of the same file is left out from now on." = "Es kommt in den Papierkorb von MatPaper, und ein Import oder Upload derselben Datei wird ab jetzt ausgelassen.";
+"Delete and block “%@”?" = "„%@“ löschen und sperren?";
+"Move to the trash" = "In den Papierkorb";
+"It goes into the trash of the library. “Delete and block” also keeps a scan or an import of ThixPaper from bringing the same file in again." = "Es kommt in den Papierkorb der Bibliothek. „Löschen und sperren“ verhindert außerdem, dass ein Scan oder Import von ThixPaper dieselbe Datei wieder hereinholt.";
+"Filing and editing happen in ThixPaper." = "Ablegen und Bearbeiten geschieht in ThixPaper.";
+"Into the trash of the library, as ThixPaper does; ThixPaper brings it back or empties the trash." = "In den Papierkorb der Bibliothek, wie bei ThixPaper; ThixPaper holt es zurück oder leert den Papierkorb.";

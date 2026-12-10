@@ -1,7 +1,7 @@
 import XCTest
 
 /// Walks through MatPaper against a TEST MatPaper (`MATPAPER_SERVER` + `MATPAPER_TOKEN`, the throwaway stack with invented letters; never a real one)
-/// and keeps a screenshot of every screen in `SCREENSHOT_DIR`. The tour in light WRITES: it scans a drawn letter (`MATPAPER_FAKE_SCAN`), confirms it
+/// and keeps a screenshot of every screen in `SCREENSHOT_DIR`. The tour in light WRITES: it scans a drawn letter (the simulated camera, `MATPAPER_FAKE_CAMERA`), confirms it
 /// in the inbox and moves it into MatPaper's bin at the end. `test1SignIn` allows a new device on the test MatPaper as the test account.
 final class ScreenshotTests: XCTestCase {
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
@@ -22,7 +22,7 @@ final class ScreenshotTests: XCTestCase {
             }
         }
         app.launchEnvironment["MATPAPER_APPEARANCE"] = appearance
-        app.launchEnvironment["MATPAPER_FAKE_SCAN"] = "1"
+        app.launchEnvironment["MATPAPER_FAKE_CAMERA"] = "1"
         app.launchEnvironment["MATPAPER_NO_BROWSER"] = "1"
         if gallery {
             app.launchEnvironment["MATPAPER_WIDGET_GALLERY"] = "1"
@@ -106,7 +106,9 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["applyFilter"].tap()
         sleep(2)
         shot(app, "13-filtered" + suffix)
-        app.buttons["Filter Stadtwerke Musterstadt entfernen"].firstMatch.tap()
+        let chip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Filter Stadtwerke'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the chip of the filter")
+        chip.tap()
         sleep(1)
 
         // a document: its page, the file in QuickLook, the editor
@@ -152,19 +154,24 @@ final class ScreenshotTests: XCTestCase {
         shot(app, "21-inbox-document" + suffix)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // scanning
-        tab(app, "Scannen")
-        XCTAssertTrue(app.buttons["scan"].waitForExistence(timeout: 5))
-        sleep(1)
-        shot(app, "30-scan" + suffix)
-        app.buttons["scan"].tap()
-        XCTAssertTrue(app.buttons["upload"].waitForExistence(timeout: 10))
+        // scanning: the tab opens the scanner, which takes two sheets by itself
+        scanWithTheCamera(app, suffix: suffix, shots: true)
         let title = app.descendants(matching: .any).matching(identifier: "uploadTitle").firstMatch
         // the title Vision read on the device from the first page
         expectation(for: NSPredicate(format: "value CONTAINS 'Grünfink'"), evaluatedWith: title)
         waitForExpectations(timeout: 15)
         sleep(1)
         shot(app, "31-upload" + suffix)
+        // a page in the editor: its corners, then its look
+        app.buttons.matching(identifier: "scanPage").firstMatch.tap()
+        XCTAssertTrue(app.buttons["pageDone"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot(app, "31b-page-editor" + suffix)
+        app.buttons["pagePreview"].tap()
+        sleep(2)
+        shot(app, "31c-page-preview" + suffix)
+        app.buttons["pageDone"].tap()
+        sleep(1)
 
         if writes {
             app.buttons["upload"].tap()
@@ -194,21 +201,28 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 5))
             sleep(1)
             shot(app, "33-confirm" + suffix)
-            app.buttons["save"].tap()
-            sleep(2)
+            app.buttons["Abbrechen"].firstMatch.tap()
+            sleep(1)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
 
-            // and away into MatPaper's bin: the test MatPaper stays as it was
-            tab(app, "Dokumente")
-            let filed = app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Grünfink'")).firstMatch
-            XCTAssertTrue(filed.waitForExistence(timeout: 15), "the confirmed scan is in the archive")
-            filed.tap()
-            XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 10))
-            app.buttons["more"].tap()
-            app.buttons["delete"].tap()
-            let bin = app.buttons["In den Papierkorb"].firstMatch
-            XCTAssertTrue(bin.waitForExistence(timeout: 5))
-            bin.tap()
-            sleep(2)
+            // the most used action of the inbox: a swipe, "Löschen und sperren", one question – and it is gone (the test MatPaper keeps nothing)
+            let waiting = app.buttons.matching(NSPredicate(format: "identifier == 'inboxDocument' AND label CONTAINS 'Grünfink'")).firstMatch
+            XCTAssertTrue(waiting.waitForExistence(timeout: 10))
+            waiting.swipeLeft()
+            let block = app.buttons["swipeBlock"].firstMatch
+            XCTAssertTrue(block.waitForExistence(timeout: 5), "the swipe offers Löschen und sperren")
+            sleep(1)
+            shot(app, "34-swipe-block" + suffix)
+            block.tap()
+            let sure = app.buttons["confirmBlock"].firstMatch
+            XCTAssertTrue(sure.waitForExistence(timeout: 5), "the question")
+            sleep(1)
+            shot(app, "35-block-question" + suffix)
+            sure.tap()
+            let gone = NSPredicate(format: "exists == false")
+            expectation(for: gone, evaluatedWith: waiting)
+            waitForExpectations(timeout: 15)
+            sleep(1)
         } else {
             app.buttons["Abbrechen"].firstMatch.tap()
         }
@@ -293,9 +307,7 @@ final class ScreenshotTests: XCTestCase {
         shot(app, "65-library-inbox" + suffix)
 
         if writes {
-            tab(app, "Scannen")
-            app.buttons["scan"].tap()
-            XCTAssertTrue(app.buttons["upload"].waitForExistence(timeout: 10))
+            scanWithTheCamera(app, suffix: suffix, shots: false)
             let title = app.descendants(matching: .any).matching(identifier: "uploadTitle").firstMatch
             expectation(for: NSPredicate(format: "value CONTAINS 'Grünfink'"), evaluatedWith: title)
             waitForExpectations(timeout: 15)
@@ -312,6 +324,17 @@ final class ScreenshotTests: XCTestCase {
             }
             XCTAssertTrue(scanned.waitForExistence(timeout: 10), "the scan with its title in the inbox of the library")
             shot(app, "67-library-inbox-scan" + suffix)
+            let scans = app.buttons.matching(NSPredicate(format: "identifier == 'inboxDocument' AND label CONTAINS 'Grünfink'"))
+            let before = scans.count
+            scanned.swipeLeft()
+            let block = app.buttons["swipeBlock"].firstMatch
+            XCTAssertTrue(block.waitForExistence(timeout: 5), "Löschen und sperren in the inbox of the library")
+            block.tap()
+            let sure = app.buttons["confirmBlock"].firstMatch
+            XCTAssertTrue(sure.waitForExistence(timeout: 5))
+            sure.tap()
+            expectation(for: NSPredicate(format: "count == %d", before - 1), evaluatedWith: scans)
+            waitForExpectations(timeout: 15)
 
             tab(app, "Einstellungen")
             sleep(1)
@@ -324,6 +347,25 @@ final class ScreenshotTests: XCTestCase {
     }
 
     // MARK: - helpers
+
+    /// The tab "Scannen" opens the scanner; the simulated camera's sheet is outlined, taken by itself once it holds still, the next sheet too; Fertig.
+    private func scanWithTheCamera(_ app: XCUIApplication, suffix: String, shots: Bool, pages: Int = 2) {
+        tab(app, "Scannen")
+        let shutter = app.buttons["shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10), "the tab opens the scanner")
+        if shots {
+            Thread.sleep(forTimeInterval: 0.6)
+            shot(app, "30-scanner" + suffix)
+        }
+        let counter = app.buttons["scannerPages"]
+        expectation(for: NSPredicate(format: "label BEGINSWITH '\(pages) '"), evaluatedWith: counter)
+        waitForExpectations(timeout: 25)
+        if shots {
+            shot(app, "30b-scanner-pages" + suffix)
+        }
+        app.buttons["scannerDone"].tap()
+        XCTAssertTrue(app.buttons["upload"].waitForExistence(timeout: 10))
+    }
 
     /// The search ends with "Abbrechen" (iOS 18) or the X beside the field (iOS 26).
     private func closeSearch(_ app: XCUIApplication) {

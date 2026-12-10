@@ -1,4 +1,5 @@
 import Foundation
+import MatKit
 import SMBClient
 
 /// Errors of a NAS in words for people (the SMB library answers NT status sentences in English).
@@ -262,6 +263,50 @@ final class NASShare: @unchecked Sendable {
             }
         }
         return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Moves a file of the library (and its sidecar, when it has one) to another path, making the folders it needs.
+    func move(_ path: String, to target: String) async throws {
+        try await ensureFolder((target as NSString).deletingLastPathComponent)
+        do {
+            try await client.rename(from: full(path), to: full(target))
+            if await exists(path + LibraryLayout.sidecarSuffix) {
+                try await client.rename(from: full(path + LibraryLayout.sidecarSuffix), to: full(target + LibraryLayout.sidecarSuffix))
+            }
+        } catch {
+            throw NASError.from(error)
+        }
+    }
+
+    /// ThixPaper's delete: the file with its sidecar into `.thixpaper/trash/<yyyy-MM-dd HHmmss>/<its path>` (until someone empties the trash in ThixPaper).
+    func trash(_ path: String, stamp: String) async throws {
+        try await move(path, to: "\(LibraryLayout.trash)/\(stamp)/\(path)")
+    }
+
+    /// Puts contents onto the blocklist of the library (`.thixpaper/blocklist.json`, ThixPaper's `LibraryFiles.WriteBlocklist`): an import or the inbox
+    /// of ThixPaper leaves such a file out from now on. What the file had besides stays.
+    func block(_ entries: [LibraryBlock]) async throws {
+        var root = (try? await read(LibraryLayout.blocklist)).flatMap { try? JSONValue.parse($0).object } ?? [:]
+        var list = root["blocked"]?.array ?? []
+        let known = Set(list.compactMap { $0.object?["contentHash"]?.string?.lowercased() })
+        for entry in entries where !known.contains(entry.contentHash) {
+            list.append(entry.json)
+        }
+        root["version"] = root["version"] ?? .int(1)
+        root["blocked"] = .array(list)
+        try await write(JSONValue.object(root).encoded(), to: LibraryLayout.blocklist)
+    }
+
+    /// Lines of THIS device's journal (`.thixpaper/journal/<device>.jsonl`): the computers of the library look at those files again.
+    func journal(_ lines: [LibraryJournalLine], device: String) async throws {
+        let path = "\(LibraryLayout.journal)/\(device).jsonl"
+        var data = (try? await read(path)) ?? Data()
+        for line in lines {
+            data.append(line.json.encoded())
+            data.append(0x0A)
+        }
+        try await ensureFolder(LibraryLayout.journal)
+        try await write(data, to: path)
     }
 
     /// A scan into the inbox: the file under a free name in `Eingang/`, and its sidecar (title, not reviewed); answers the path.

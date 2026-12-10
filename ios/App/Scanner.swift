@@ -2,51 +2,22 @@ import PDFKit
 import SwiftUI
 import UIKit
 import Vision
-import VisionKit
 
-/// The pages of a scan or of photos, before they become one PDF.
+/// The pages of a scan or of photos, before they become one PDF: each with its original, so it can still change.
 struct ScannedPages: Identifiable {
     let id = UUID()
-    var images: [UIImage]
-}
+    var pages: [ScanPage]
 
-/// The document camera of iOS (edges found, straightened, several pages); not on the simulator (`isSupported` false).
-struct DocumentCamera: UIViewControllerRepresentable {
-    let onScan: (ScannedPages) -> Void
-    let onCancel: () -> Void
-
-    static var isSupported: Bool { VNDocumentCameraViewController.isSupported }
-
-    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
-        let controller = VNDocumentCameraViewController()
-        controller.delegate = context.coordinator
-        return controller
+    init(pages: [ScanPage]) {
+        self.pages = pages
     }
 
-    func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
-        let parent: DocumentCamera
-
-        init(_ parent: DocumentCamera) {
-            self.parent = parent
-        }
-
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
-            let images = (0..<scan.pageCount).map { scan.imageOfPage(at: $0) }
-            parent.onScan(ScannedPages(images: images))
-        }
-
-        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
-            parent.onCancel()
-        }
-
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
-            parent.onCancel()
-        }
+    /// Pictures taken as they are (the whole picture each).
+    init(images: [UIImage]) {
+        pages = images.map { ScanPage(original: $0, quad: .full, filter: .color) }
     }
+
+    var images: [UIImage] { pages.map(\.rendered) }
 }
 
 enum ScanPDF {

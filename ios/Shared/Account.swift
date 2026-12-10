@@ -238,7 +238,8 @@ enum Connections {
                 AppGroup.defaults.set(data, forKey: key)
             }
         }
-        if currentID == nil || !list.contains(where: { $0.id == currentID }) {
+        // the test MatPaper is shown, unless the tests ask for the test library (an earlier run may have left that one shown)
+        if currentID == nil || !list.contains(where: { $0.id == currentID }) || (currentID == testNASID && environment["MATPAPER_NAS_SHOW"] != "1") {
             currentID = testID
         }
 

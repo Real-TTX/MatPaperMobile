@@ -168,6 +168,12 @@ enum NameList: String, CaseIterable, Sendable {
     case projects
 }
 
+struct BlockedContent: Codable, Hashable, Identifiable, Sendable {
+    let id: Int64
+    let name: String?
+    let contentHash: String
+}
+
 struct NextArchiveNumber: Codable, Sendable {
     let number: Int64
     let text: String
@@ -360,6 +366,13 @@ struct PaperAPI: Sendable {
         let body: JSONValue = .object(["expires": expires.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null])
         let (data, _) = try await client.send(client.request("documents/\(id)/share-links", method: "POST", json: body.encoded()))
         return try MatClient.decoder.decode(ShareLink.self, from: data)
+    }
+
+    /// The blocklist (administrators): the contents an import leaves out.
+    func blocklist() async throws -> [BlockedContent] { try await client.get("blocklist") }
+
+    func unblock(_ id: Int64) async throws {
+        try await client.send(client.request("blocklist/\(id)", method: "DELETE"))
     }
 
     func deleteShareLink(_ id: Int64) async throws {

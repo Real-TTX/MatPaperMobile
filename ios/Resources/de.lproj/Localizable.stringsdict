@@ -66,5 +66,53 @@
 			<string>%2$lld Seiten</string>
 		</dict>
 	</dict>
+	<key>%lld pages</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld Seite</string>
+			<key>other</key>
+			<string>%lld Seiten</string>
+		</dict>
+	</dict>
+	<key>Discard %lld pages</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@ verwerfen</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld Seite</string>
+			<key>other</key>
+			<string>%lld Seiten</string>
+		</dict>
+	</dict>
+	<key>%lld pages, one PDF – tap a page to change its edges, turn it or its look.</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld Seite, ein PDF – tippe sie an, um Ränder, Drehung oder Aussehen zu ändern.</string>
+			<key>other</key>
+			<string>%lld Seiten, ein PDF – tippe eine Seite an, um Ränder, Drehung oder Aussehen zu ändern.</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

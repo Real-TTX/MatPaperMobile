@@ -14,6 +14,9 @@ struct ScanView: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var upload: UploadSource?
     @State private var error: String?
+    @AppStorage("scan.openWithTab") private var openWithTab = true
+    /// The first visit of the tab opens the camera too (the tab is made when it is first chosen: no change of the tab is seen then).
+    @State private var visited = false
     private var queue: UploadQueue { UploadQueue.shared }
 
     var body: some View {
@@ -89,13 +92,12 @@ struct ScanView: View {
                 }
             }
             .fullScreenCover(isPresented: $camera) {
-                DocumentCamera { pages in
+                ScannerView { pages in
                     camera = false
-                    upload = .pages(pages)
+                    upload = .pages(ScannedPages(pages: pages))
                 } onCancel: {
                     camera = false
                 }
-                .ignoresSafeArea()
             }
             .sheet(item: $upload) { source in
                 UploadSheet(source: source, connectionID: connectionID)
@@ -113,8 +115,16 @@ struct ScanView: View {
                 Task { await loadPhotos(items) }
             }
             .onChange(of: model.pendingRoute) { _, route in follow(route) }
+            // faster: choosing the tab opens the camera at once (Settings › Scan)
+            .onChange(of: model.tab) { _, tab in
+                if tab == .scan && openWithTab && model.pendingRoute == nil && upload == nil { scan() }
+            }
             .onAppear {
                 queue.reload()
+                if !visited {
+                    visited = true
+                    if model.tab == .scan && openWithTab && model.pendingRoute == nil && upload == nil { scan() }
+                }
                 follow(model.pendingRoute)
             }
             .refreshable {
@@ -138,11 +148,7 @@ struct ScanView: View {
             return
         }
         #endif
-        if DocumentCamera.isSupported {
-            camera = true
-        } else {
-            error = String(localized: "This device has no document camera. Take the file from Files or Photos.")
-        }
+        camera = true
     }
 
     /// The files chosen, copied out of their place (Files gives access only for a moment).
@@ -177,7 +183,9 @@ struct ScanView: View {
         if images.isEmpty {
             error = String(localized: "The photos could not be read.")
         } else {
-            upload = .pages(ScannedPages(images: images))
+            // a photo of a letter is cut out and straightened as a scan (the editor changes it)
+            let pages = await Task.detached(priority: .userInitiated) { images.map { ScanPage.from($0) } }.value
+            upload = .pages(ScannedPages(pages: pages))
         }
     }
 }
@@ -205,10 +213,19 @@ struct UploadSheet: View {
     @State private var reading = false
     @State private var saving = false
     @State private var error: String?
+    /// The pages of a scan, changed here (the editor, turned, deleted, in another order, more scanned).
+    @State private var pages: [ScanPage]
+    @State private var editing: Int?
+    @State private var scanningMore = false
 
     init(source: UploadSource, connectionID: String) {
         self.source = source
         _connectionID = State(initialValue: connectionID)
+        if case .pages(let scanned) = source {
+            _pages = State(initialValue: scanned.pages)
+        } else {
+            _pages = State(initialValue: [])
+        }
     }
 
     private var takesTitle: Bool { ConnectionFeatures.takesTitle(connectionID) }
@@ -217,23 +234,31 @@ struct UploadSheet: View {
         NavigationStack {
             Form {
                 switch source {
-                case .pages(let pages):
+                case .pages:
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(Array(pages.images.enumerated()), id: \.offset) { _, image in
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(height: 150)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                                        .shadow(radius: 1)
+                            HStack(spacing: 12) {
+                                ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
+                                    pageTile(page, index: index)
                                 }
+                                Button {
+                                    scanningMore = true
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "plus.viewfinder").font(.title2)
+                                        Text("More pages").font(.caption)
+                                    }
+                                    .frame(width: 96, height: 150)
+                                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(MatTheme.paperGreenText)
+                                .accessibilityIdentifier("morePages")
                             }
                             .padding(.vertical, 4)
                         }
                     } footer: {
-                        Text("\(pages.images.count) pages, one PDF")
+                        Text("\(pages.count) pages, one PDF – tap a page to change its edges, turn it or its look.")
                     }
                 case .files(let urls):
                     Section {
@@ -290,6 +315,56 @@ struct UploadSheet: View {
                 }
             }
             .task { await suggest() }
+            .sheet(item: Binding(get: { editing.map(EditedPage.init) }, set: { editing = $0?.index })) { edited in
+                if pages.indices.contains(edited.index) {
+                    PageEditorView(page: $pages[edited.index])
+                }
+            }
+            .fullScreenCover(isPresented: $scanningMore) {
+                ScannerView(pages: pages) { scanned in
+                    pages = scanned
+                    scanningMore = false
+                } onCancel: {
+                    scanningMore = false
+                }
+            }
+        }
+    }
+
+    private struct EditedPage: Identifiable {
+        let index: Int
+        var id: Int { index }
+    }
+
+    /// A page: a tap opens the editor; its menu turns, moves or deletes it.
+    private func pageTile(_ page: ScanPage, index: Int) -> some View {
+        Button {
+            editing = index
+        } label: {
+            VStack(spacing: 4) {
+                Image(uiImage: page.rendered)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 150)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .shadow(radius: 1)
+                Text(verbatim: "\(index + 1)").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Page \(index + 1)"))
+        .accessibilityIdentifier("scanPage")
+        .contextMenu {
+            Button { pages[index] = page.with(rotation: page.rotation + 1) } label: { Label("Turn right", systemImage: "rotate.right") }
+            if index > 0 {
+                Button { pages.swapAt(index, index - 1) } label: { Label("Move left", systemImage: "arrow.left") }
+            }
+            if index < pages.count - 1 {
+                Button { pages.swapAt(index, index + 1) } label: { Label("Move right", systemImage: "arrow.right") }
+            }
+            if pages.count > 1 {
+                Button(role: .destructive) { pages.remove(at: index) } label: { Label("Delete the page", systemImage: "trash") }
+            }
         }
     }
 
@@ -302,8 +377,8 @@ struct UploadSheet: View {
 
     private func suggest() async {
         switch source {
-        case .pages(let pages):
-            guard let first = pages.images.first else { return }
+        case .pages:
+            guard let first = pages.first?.rendered else { return }
             reading = true
             if let suggestion = await TitleSuggestion.suggest(from: first), title.isEmpty {
                 title = suggestion
@@ -326,10 +401,10 @@ struct UploadSheet: View {
             defer { saving = false }
             do {
                 switch source {
-                case .pages(let pages):
+                case .pages:
                     let name = Outbox.scanName()
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
-                    let images = pages.images
+                    let images = pages.map(\.rendered)
                     try await Task.detached(priority: .userInitiated) { try ScanPDF.make(images, to: url) }.value
                     try UploadService.shared.enqueue(file: url, fileName: name, connectionID: connectionID, title: title, move: true)
                 case .files(let urls):

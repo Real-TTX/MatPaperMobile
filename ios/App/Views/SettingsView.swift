@@ -22,6 +22,9 @@ struct SettingsView: View {
     @State private var adding = false
     @State private var cacheSize = FileCache.size()
     @State private var addingLibrary = false
+    @AppStorage("scan.openWithTab") private var openWithTab = true
+    @AppStorage("scan.automatic") private var automatic = true
+    @AppStorage("scan.filter") private var filter = PageFilter.document.rawValue
 
     var body: some View {
         NavigationStack {
@@ -56,6 +59,18 @@ struct SettingsView: View {
                     Text("MatPaper")
                 } footer: {
                     Text("Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it. A library on a NAS is a folder of ThixPaper on a share, no server.")
+                }
+
+                Section {
+                    Toggle("Open the camera with the tab", isOn: $openWithTab)
+                    Toggle("Take pages by themselves", isOn: $automatic)
+                    Picker("Look of new pages", selection: $filter) {
+                        ForEach(PageFilter.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                    }
+                } header: {
+                    Text("Scan")
+                } footer: {
+                    Text("The camera finds the document, outlines it and takes it once it holds still; every page can be cut, turned and changed before the upload.")
                 }
 
                 Section {
