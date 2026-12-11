@@ -204,7 +204,7 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   blocked: trash, blocklist, journal) and
   the tour `test5Library` (documents, the text search, a saved search, a document, QuickLook, the inbox, a scan into Eingang, deleted and
   blocked by a swipe, settings, the setup) / `test6LibraryDark`.
-- CI: `.github/workflows/ios.yml` (macos-15, dispatch and pull requests, in `ios/`; GitHub's macOS runners sometimes get no machine – dispatch again).
+- CI: `.github/workflows/ios.yml` (macos-26 – the iOS 26 SDK –, dispatch and pull requests, in `ios/`; GitHub's macOS runners sometimes get no machine – dispatch again).
 - **Release** (`docs/RELEASE.md`): `scripts/mac.sh archive` = an unsigned Release archive checked (every bundle – MatPhoto: app, share extension, widgets; MatDo: app and `MatDoWidgets.appex`; MatPaper: app, `MatPaperShare.appex`, `MatPaperWidgets.appex` – with `PrivacyInfo.xcprivacy`, one build
   number, no `MATPHOTO_*` / `MATDO_*` of the DEBUG hooks in the binary) – run it after a change of `project.yml` or of a DEBUG hook; `scripts/mac.sh testflight` = signed
   (automatic signing with the team key of App Store Connect, `-allowProvisioningUpdates`) and uploaded (`scripts/testflight.sh`). Over SSH the login
