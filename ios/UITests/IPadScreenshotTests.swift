@@ -1,3 +1,4 @@
+import MatTestSupport
 import XCTest
 
 /// The iPad's layout against the test MatPaper (`SCREENSHOT_CLASS=IPadScreenshotTests`, on an iPad simulator of its own; `MATPAPER_SERVER` +

@@ -1,0 +1,209 @@
+# The Xcode project of MatPaper for iOS is generated from this file (XcodeGen): `xcodegen generate` on the Mac (scripts/build.sh). The .xcodeproj is not committed.
+name: MatPaper
+options:
+  bundleIdPrefix: info.schmoldt
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+packages:
+  # MatKit by its tag (github.com/Real-TTX/MatKit); MATKIT_LOCAL=1 (scripts/build.sh) adds the checkout ../../MatKit as a local package, which overrides it
+  MatKit:
+    url: https://github.com/Real-TTX/MatKit
+    from: 0.1.0
+  # SMB2 in Swift (MIT): the libraries on a NAS (ThixPaper's folders)
+  SMBClient:
+    url: https://github.com/kishikawakatsumi/SMBClient
+    # main of April 2026: sets the times of an uploaded file (0.3.1 of 2024 could not)
+    revision: 66eafaa6d17e034e8036dee4b3ebc1b52cb53919
+include:
+  - path: matkit-local.yml
+    enable: ${MATKIT_LOCAL}
+targets:
+  # MatPaper: the phone app of MatPaper (documents, the inbox, scanning into it) – a share extension and the widgets
+  MatPaper:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: Shared
+      - path: NAS
+      - path: WidgetShared
+      - path: Resources
+    dependencies:
+      - package: MatKit
+      - package: SMBClient
+      - target: MatPaperShare
+      - target: MatPaperWidgets
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: MatPaper
+        NSHumanReadableCopyright: © Matthias Schmoldt
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleAllowMixedLocalizations: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: MatPaper scans letters and receipts with the camera into the inbox of your MatPaper.
+        NSLocalNetworkUsageDescription: MatPaper connects to your MatPaper and the libraries on your NAS in the local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+        # the widgets and the control: matpaper://scan, matpaper://inbox, matpaper://document/<id>?connection=<id>
+        CFBundleURLTypes:
+          - CFBundleURLName: info.schmoldt.matpaper
+            CFBundleURLSchemes: [matpaper]
+    entitlements:
+      path: App/MatPaper.entitlements
+      properties:
+        com.apple.security.application-groups: [group.info.schmoldt.matpaper]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: info.schmoldt.matpaper
+        PRODUCT_NAME: MatPaper
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  MatPaperShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: Shared
+      - path: NAS
+    dependencies:
+      - package: MatKit
+      - package: SMBClient
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: MatPaper
+        NSHumanReadableCopyright: © Matthias Schmoldt
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleAllowMixedLocalizations: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+    entitlements:
+      path: ShareExtension/MatPaperShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.info.schmoldt.matpaper]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: info.schmoldt.matpaper.share
+        PRODUCT_NAME: MatPaperShare
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+  # the widgets of MatPaper: the inbox, a tile that scans, the control "Scan" (iOS 18) – they read the summary the app writes into the app group
+  MatPaperWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Widgets
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: WidgetShared
+      - path: Shared
+    dependencies:
+      - package: MatKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: MatPaper
+        NSHumanReadableCopyright: © Matthias Schmoldt
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleAllowMixedLocalizations: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widgets/MatPaperWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.info.schmoldt.matpaper]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: info.schmoldt.matpaper.widgets
+        PRODUCT_NAME: MatPaperWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MATPAPER_WIDGETS
+
+  MatPaperTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: MatPaper
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: info.schmoldt.matpaper.tests
+
+  MatPaperUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: MatPaper
+      - package: MatKit
+        product: MatTestSupport
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: info.schmoldt.matpaper.uitests
+        TEST_TARGET_NAME: MatPaper
+
+schemes:
+  MatPaper:
+    build:
+      targets:
+        MatPaper: all
+        MatPaperShare: all
+        MatPaperWidgets: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - MatPaperTests
+    archive:
+      config: Release
+  MatPaperScreenshots:
+    build:
+      targets:
+        MatPaper: all
+    test:
+      config: Debug
+      targets:
+        - MatPaperUITests
