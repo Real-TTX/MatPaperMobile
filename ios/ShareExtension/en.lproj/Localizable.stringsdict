@@ -50,5 +50,17 @@
 			<string>%lld wait in the queue: the app sends them once MatPaper is reachable.</string>
 		</dict>
 	</dict>
+	<!-- device: begin -->
+	<key>The NAS cannot be reached. Is the iPhone in the same network?</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>The NAS cannot be reached. Is the iPhone in the same network?</string>
+			<key>ipad</key>
+			<string>The NAS cannot be reached. Is the iPad in the same network?</string>
+		</dict>
+	</dict>
+	<!-- device: end -->
 </dict>
 </plist>

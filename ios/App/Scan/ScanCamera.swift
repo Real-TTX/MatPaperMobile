@@ -31,6 +31,9 @@ final class ScanCamera: NSObject {
     private(set) var torch = false
     /// The filter new pages get.
     var filter = PageFilter.document
+    /// How far the picture of the back camera is turned to stand upright on the screen: 90 on a phone held upright, 0 or 180 on an iPad held across
+    /// (`AVCaptureDevice.RotationCoordinator` follows the device; the preview, the photo and the analysis use it alike).
+    private(set) var rotationAngle: CGFloat = 90
 
     @ObservationIgnored let session = AVCaptureSession()
     @ObservationIgnored private let photoOutput = AVCapturePhotoOutput()
@@ -42,6 +45,10 @@ final class ScanCamera: NSObject {
     @ObservationIgnored private var lastPrint: [UInt8] = []
     @ObservationIgnored nonisolated(unsafe) private var lastAnalysis = Date.distantPast
     @ObservationIgnored nonisolated(unsafe) private var analysing = false
+    /// The orientation the frames are read in (Vision, the fingerprint): `.right` upright, `.up`/`.down` across.
+    @ObservationIgnored nonisolated(unsafe) private var frameOrientation = CGImagePropertyOrientation.right
+    @ObservationIgnored private var rotation: AVCaptureDevice.RotationCoordinator?
+    @ObservationIgnored private var rotationObservation: NSKeyValueObservation?
 
     #if DEBUG
     /// The frame of the simulated camera (shown instead of the preview).
@@ -119,8 +126,43 @@ final class ScanCamera: NSObject {
             state = .failed(String(localized: "The camera could not be started."))
             return
         }
+        followRotation(of: device)
         sessionQueue.async { session.startRunning() }
         state = .running
+    }
+
+    /// The picture stays upright whichever way the iPhone or iPad is held.
+    private func followRotation(of device: AVCaptureDevice) {
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        rotation = coordinator
+        apply(coordinator.videoRotationAngleForHorizonLevelCapture)
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] coordinator, _ in
+            let angle = coordinator.videoRotationAngleForHorizonLevelCapture
+            Task { @MainActor in self?.apply(angle) }
+        }
+    }
+
+    private func apply(_ angle: CGFloat) {
+        rotationAngle = angle
+        frameOrientation = Self.orientation(of: angle)
+        let photoOutput = photoOutput
+        sessionQueue.async {
+            if let connection = photoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        }
+        // the outline found so far belongs to the picture as it was turned
+        quad = nil
+    }
+
+    /// The orientation that reads a frame of the back camera upright when the picture is turned by `angle` degrees.
+    nonisolated static func orientation(of angle: CGFloat) -> CGImagePropertyOrientation {
+        switch (Int(angle.rounded()) % 360 + 360) % 360 {
+        case 0: return .up
+        case 180: return .down
+        case 270: return .left
+        default: return .right
+        }
     }
 
     func stop() {
@@ -250,10 +292,13 @@ extension ScanCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
         guard !analysing, now.timeIntervalSince(lastAnalysis) > 0.12, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         analysing = true
         lastAnalysis = now
-        // the back camera delivers landscape frames: `.right` reads them upright (portrait)
-        let quad = DocumentDetector.detect(in: buffer, orientation: .right)
-        let print = Fingerprint.of(CIImage(cvPixelBuffer: buffer).oriented(.right))
-        let size = CGSize(width: CVPixelBufferGetHeight(buffer), height: CVPixelBufferGetWidth(buffer))
+        // the back camera delivers landscape frames: `.right` reads them upright on a phone held upright, `.up`/`.down` on an iPad held across
+        let orientation = frameOrientation
+        let quad = DocumentDetector.detect(in: buffer, orientation: orientation)
+        let print = Fingerprint.of(CIImage(cvPixelBuffer: buffer).oriented(orientation))
+        let turned = orientation == .right || orientation == .left
+        let size = turned ? CGSize(width: CVPixelBufferGetHeight(buffer), height: CVPixelBufferGetWidth(buffer))
+                          : CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
         Task { @MainActor in
             self.analysing = false
             self.observe(quad, size: size, print: print)

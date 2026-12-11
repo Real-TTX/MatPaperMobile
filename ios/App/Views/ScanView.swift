@@ -85,6 +85,7 @@ struct ScanView: View {
                     }
                 }
             }
+            .matReadableWidth()
             .navigationTitle(Text("Scan"))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -299,6 +300,7 @@ struct UploadSheet: View {
                     }
                 }
             }
+            .matReadableWidth()
             .navigationTitle(Text("Into the inbox"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

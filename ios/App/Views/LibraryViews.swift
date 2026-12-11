@@ -5,11 +5,21 @@ import SwiftUI
 /// The tabs of a library on a NAS: Dokumente · Eingang · Scannen · Einstellungen – as for a MatPaper, read here; ThixPaper files and edits.
 struct LibraryMainView: View {
     @Environment(AppModel.self) private var model
+    @WideLayout private var wide
     let store: NASStore
 
     var body: some View {
+        if wide {
+            LibrarySplitView(store: store)
+                .task { await store.refresh() }
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         @Bindable var model = model
-        TabView(selection: $model.tab) {
+        return TabView(selection: $model.tab) {
             LibraryDocumentsView(store: store)
                 .tabItem { Label("Documents", systemImage: "doc.text") }
                 .tag(MainTab.documents)
@@ -517,6 +527,7 @@ struct LibrarySetupView: View {
                     }
                 }
             }
+            .matReadableWidth()
             .navigationTitle(Text("Library on a NAS"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

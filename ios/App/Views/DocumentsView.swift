@@ -10,18 +10,30 @@ struct DocumentRef: Hashable {
 struct DocumentsView: View {
     @Environment(AppModel.self) private var model
     let store: PaperStore
+    /// The middle column of the iPad's split view: a tap chooses the document shown beside the list (no stack of its own).
+    var selection: Binding<Int64?>?
     @State private var query: DocumentQuery
     @State private var showFilter = false
     @State private var path = NavigationPath()
 
-    init(store: PaperStore) {
+    init(store: PaperStore, selection: Binding<Int64?>? = nil) {
         self.store = store
+        self.selection = selection
         _query = State(initialValue: DocumentQuery(store: store))
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
+        if let selection {
+            decorated(List(selection: selection) { rows(selectable: true) })
+        } else {
+            NavigationStack(path: $path) {
+                decorated(List { rows(selectable: false) })
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rows(selectable: Bool) -> some View {
                 StatusBanner(store: store)
                 if query.filter.text.isEmpty && query.filter.isEmpty {
                     BrowseBar(filter: $query.filter, names: store.nameLists)
@@ -31,8 +43,15 @@ struct DocumentsView: View {
                     ActiveFilters(filter: $query.filter)
                 }
                 ForEach(query.items) { document in
-                    NavigationLink(value: document) {
-                        DocumentRow(document: document, store: store)
+                    Group {
+                        if selectable {
+                            DocumentRow(document: document, store: store)
+                                .tag(document.id)
+                        } else {
+                            NavigationLink(value: document) {
+                                DocumentRow(document: document, store: store)
+                            }
+                        }
                     }
                     .accessibilityIdentifier("document")
                     .onAppear {
@@ -59,7 +78,10 @@ struct DocumentsView: View {
                         .frame(maxWidth: .infinity)
                         .listRowSeparator(.hidden)
                 }
-            }
+    }
+
+    private func decorated<Content: View>(_ content: Content) -> some View {
+            content
             .listStyle(.plain)
             .overlay {
                 if query.items.isEmpty && !query.loading {
@@ -113,7 +135,6 @@ struct DocumentsView: View {
             }
             .onChange(of: model.pendingRoute) { _, route in follow(route) }
             .onAppear { follow(model.pendingRoute) }
-        }
     }
 
     private var countText: String {
@@ -142,6 +163,10 @@ struct DocumentsView: View {
     private func follow(_ route: AppRoute?) {
         guard case .document(let id) = route else { return }
         model.pendingRoute = nil
+        if let selection {
+            selection.wrappedValue = id
+            return
+        }
         path = NavigationPath()
         if let document = store.cached(id) {
             path.append(document)
@@ -306,6 +331,7 @@ struct FilterSheet: View {
                     }
                 }
             }
+            .matReadableWidth()
             .navigationTitle(Text("Filter"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -399,6 +425,7 @@ struct NamePicker: View {
                 row(.existing(entry.named), count: entry.documentCount, color: entry.color)
             }
         }
+        .matReadableWidth()
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search"))
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)

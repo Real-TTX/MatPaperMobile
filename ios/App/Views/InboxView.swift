@@ -5,6 +5,10 @@ import SwiftUI
 /// location it is meant for), ignores or deletes – as the inbox of the browser and ThixPaper do.
 struct InboxView: View {
     let store: PaperStore
+    /// The middle column of the iPad's split view: a tap chooses the document shown beside the list (a waiting one in the review); `reviewAll` is
+    /// "Review one by one" there.
+    var selection: Binding<Int64?>?
+    var reviewAll: ((Int64) -> Void)?
     @State private var showIgnored = false
     @State private var deleting: PaperDocument?
     @State private var blocking: PaperDocument?
@@ -14,8 +18,17 @@ struct InboxView: View {
     private var list: [PaperDocument] { showIgnored ? store.ignored : store.inbox }
 
     var body: some View {
-        NavigationStack {
-            List {
+        if let selection {
+            decorated(List(selection: selection) { rows(selectable: true) })
+        } else {
+            NavigationStack {
+                decorated(List { rows(selectable: false) })
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rows(selectable: Bool) -> some View {
                 StatusBanner(store: store)
                 if me?.hasInbox == true {
                     Picker("Show", selection: $showIgnored) {
@@ -33,7 +46,10 @@ struct InboxView: View {
                 ForEach(list) { document in
                     // a document waiting opens the review: after each decision the next one comes
                     Group {
-                        if document.isPending {
+                        if selectable {
+                            DocumentRow(document: document, store: store, marksInbox: false)
+                                .tag(document.id)
+                        } else if document.isPending {
                             NavigationLink(value: InboxReviewRoute(id: document.id)) {
                                 DocumentRow(document: document, store: store, marksInbox: false)
                             }
@@ -92,7 +108,10 @@ struct InboxView: View {
                         }
                     }
                 }
-            }
+    }
+
+    private func decorated<Content: View>(_ content: Content) -> some View {
+            content
             .listStyle(.plain)
             .overlay {
                 if list.isEmpty {
@@ -117,10 +136,19 @@ struct InboxView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if !showIgnored, let first = store.inbox.first {
-                        NavigationLink(value: InboxReviewRoute(id: first.id)) {
-                            Label("Review one by one", systemImage: "play.rectangle.on.rectangle")
+                        if let reviewAll {
+                            Button {
+                                reviewAll(first.id)
+                            } label: {
+                                Label("Review one by one", systemImage: "play.rectangle.on.rectangle")
+                            }
+                            .accessibilityIdentifier("reviewAll")
+                        } else {
+                            NavigationLink(value: InboxReviewRoute(id: first.id)) {
+                                Label("Review one by one", systemImage: "play.rectangle.on.rectangle")
+                            }
+                            .accessibilityIdentifier("reviewAll")
                         }
-                        .accessibilityIdentifier("reviewAll")
                     }
                 }
             }
@@ -147,7 +175,6 @@ struct InboxView: View {
                          : String(localized: "It goes into MatPaper's bin."))
                 }
             }
-        }
     }
 
     private var questionTitle: String {

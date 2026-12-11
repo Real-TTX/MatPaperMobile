@@ -77,10 +77,10 @@ struct ScannerView: View {
                 Image(uiImage: frame).resizable().scaledToFill()
             }
         } else {
-            CameraPreview(session: camera.session)
+            CameraPreview(session: camera.session, angle: camera.rotationAngle)
         }
         #else
-        CameraPreview(session: camera.session)
+        CameraPreview(session: camera.session, angle: camera.rotationAngle)
         #endif
     }
 
@@ -268,6 +268,8 @@ struct PictureMapping {
 /// The live picture of the camera.
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    /// The camera's `rotationAngle`: upright on the screen however the device is held.
+    var angle: CGFloat = 90
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
@@ -278,15 +280,15 @@ struct CameraPreview: UIViewRepresentable {
         let view = PreviewView()
         view.preview.session = session
         view.preview.videoGravity = .resizeAspectFill
-        if let connection = view.preview.connection, connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90
+        if let connection = view.preview.connection, connection.isVideoRotationAngleSupported(angle) {
+            connection.videoRotationAngle = angle
         }
         return view
     }
 
     func updateUIView(_ view: PreviewView, context: Context) {
-        if let connection = view.preview.connection, connection.isVideoRotationAngleSupported(90), connection.videoRotationAngle != 90 {
-            connection.videoRotationAngle = 90
+        if let connection = view.preview.connection, connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle {
+            connection.videoRotationAngle = angle
         }
     }
 }

@@ -217,6 +217,7 @@ struct NameBrowser: View {
                 .accessibilityIdentifier("browseName")
             }
         }
+        .matReadableWidth()
         .overlay {
             if shown.isEmpty { ContentUnavailableView.search }
         }
@@ -291,6 +292,7 @@ struct DocumentResultsView: View {
                     .listRowSeparator(.hidden)
             }
         }
+        .matReadableWidth()
         .listStyle(.plain)
         .overlay {
             if query.items.isEmpty {
@@ -342,6 +344,7 @@ struct LibraryResultsView: View {
                     .listRowSeparator(.hidden)
             }
         }
+        .matReadableWidth()
         .listStyle(.plain)
         .overlay {
             if documents.isEmpty { ContentUnavailableView.search }

@@ -50,5 +50,17 @@
 			<string>%lld warten in der Warteschlange: Die App sendet sie, sobald MatPaper erreichbar ist.</string>
 		</dict>
 	</dict>
+	<!-- device: begin -->
+	<key>The NAS cannot be reached. Is the iPhone in the same network?</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Das NAS ist nicht erreichbar. Ist das iPhone im selben Netz?</string>
+			<key>ipad</key>
+			<string>Das NAS ist nicht erreichbar. Ist das iPad im selben Netz?</string>
+		</dict>
+	</dict>
+	<!-- device: end -->
 </dict>
 </plist>

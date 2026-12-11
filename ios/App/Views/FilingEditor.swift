@@ -191,6 +191,7 @@ struct FilingEditor: View {
                     }
                 }
             }
+            .matReadableWidth()
             .navigationTitle(mode == .confirm ? Text("Check") : Text("Edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

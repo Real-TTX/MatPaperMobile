@@ -102,6 +102,7 @@ struct SettingsView: View {
                     LabeledContent("Made by", value: "Matthias Schmoldt")
                 }
             }
+            .matReadableWidth()
             .navigationTitle(Text("Settings"))
             .sheet(isPresented: $adding) {
                 SignInView(server: nil) { adding = false }
@@ -213,6 +214,7 @@ struct ConnectionView: View {
                 }
             }
         }
+        .matReadableWidth()
         .navigationTitle(Text(verbatim: connection?.name ?? "MatPaper"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { name = connection?.name ?? "" }
@@ -281,6 +283,7 @@ struct WelcomeView: View {
                     Text("A library of ThixPaper in a folder of your NAS – no server: read it and scan into its inbox.")
                 }
             }
+            .matReadableWidth()
             .sheet(isPresented: $signingIn) {
                 SignInView(server: nil) { signingIn = false }
             }
@@ -345,6 +348,7 @@ struct SignInView: View {
                     }
                 }
             }
+            .matReadableWidth()
             .navigationTitle(Text(verbatim: "MatPaper"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

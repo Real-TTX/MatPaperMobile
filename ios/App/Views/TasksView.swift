@@ -41,6 +41,7 @@ struct TasksView: View {
                 case .history: history
                 }
             }
+            .matReadableWidth()
             .listStyle(.insetGrouped)
             .overlay {
                 if board.loaded == false && board.error == nil {
@@ -625,6 +626,7 @@ struct ImportRuleView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matReadableWidth()
         .navigationTitle(Text(verbatim: rule?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -762,6 +764,7 @@ struct ImportGroupView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matReadableWidth()
         .navigationTitle(Text(verbatim: group?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -845,6 +848,7 @@ struct ExportTaskView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matReadableWidth()
         .navigationTitle(Text(verbatim: task?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -926,6 +930,7 @@ struct TaskRunView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matReadableWidth()
         .navigationTitle(Text(verbatim: run?.taskName ?? String(localized: "Run")))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -993,6 +998,7 @@ struct ImportPreviewView: View {
                 }
             }
         }
+        .matReadableWidth()
         .overlay {
             if preview?.ok == true && (preview?.items ?? []).isEmpty {
                 ContentUnavailableView("Nothing new", systemImage: "checkmark.circle", description: Text("The rule would bring nothing in right now."))

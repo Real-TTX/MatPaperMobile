@@ -26,7 +26,10 @@ struct InboxFlow {
 /// shows the next document at once (with a line to undo it for a while); the last one leads to "Alles erledigt".
 struct InboxReviewView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDocument) private var closeDocument
     let store: PaperStore
+    /// The document shown (the iPad's split view marks it in the list beside the review).
+    var onShow: ((Int64?) -> Void)?
     @State private var shown: PaperDocument?
     @State private var place = 0
     @State private var forward = true
@@ -34,8 +37,9 @@ struct InboxReviewView: View {
     @State private var decisions = 0
     @State private var undoError: String?
 
-    init(store: PaperStore, start: PaperDocument?) {
+    init(store: PaperStore, start: PaperDocument?, onShow: ((Int64?) -> Void)? = nil) {
         self.store = store
+        self.onShow = onShow
         _shown = State(initialValue: start)
         _place = State(initialValue: start.flatMap { document in store.inbox.firstIndex { $0.id == document.id } } ?? 0)
     }
@@ -59,7 +63,7 @@ struct InboxReviewView: View {
                 } description: {
                     Text("The inbox is empty.")
                 } actions: {
-                    Button("Show the inbox") { dismiss() }
+                    Button("Show the inbox") { if let closeDocument { closeDocument() } else { dismiss() } }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("reviewDone")
                 }
@@ -76,6 +80,7 @@ struct InboxReviewView: View {
             }
         }
         .sensoryFeedback(.success, trigger: decisions)
+        .onChange(of: shown?.id, initial: true) { _, id in onShow?(id) }
         .onChange(of: store.inbox.map(\.id)) { _, ids in
             // the place of the document shown, for the one that moves up after a decision
             if let shown, let index = ids.firstIndex(of: shown.id) { place = index }

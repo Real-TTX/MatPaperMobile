@@ -162,5 +162,127 @@
 			<string>%lld documents in all</string>
 		</dict>
 	</dict>
+	<!-- device: begin -->
+	<key>A library of ThixPaper on a share of your NAS (SMB) – no server. The password stays in the keychain of this iPhone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>A library of ThixPaper on a share of your NAS (SMB) – no server. The password stays in the keychain of this iPhone.</string>
+			<key>ipad</key>
+			<string>A library of ThixPaper on a share of your NAS (SMB) – no server. The password stays in the keychain of this iPad.</string>
+		</dict>
+	</dict>
+	<key>Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it.</string>
+			<key>ipad</key>
+			<string>Each MatPaper signs this iPad in through the browser; Account → Connected apps there disconnects it.</string>
+		</dict>
+	</dict>
+	<key>Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it. A library on a NAS is a folder of ThixPaper on a share, no server.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it. A library on a NAS is a folder of ThixPaper on a share, no server.</string>
+			<key>ipad</key>
+			<string>Each MatPaper signs this iPad in through the browser; Account → Connected apps there disconnects it. A library on a NAS is a folder of ThixPaper on a share, no server.</string>
+		</dict>
+	</dict>
+	<key>On this iPhone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>On this iPhone</string>
+			<key>ipad</key>
+			<string>On this iPad</string>
+		</dict>
+	</dict>
+	<key>Open MatPaper, check that it shows this code and allow the iPhone. The app goes on by itself.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Open MatPaper, check that it shows this code and allow the iPhone. The app goes on by itself.</string>
+			<key>ipad</key>
+			<string>Open MatPaper, check that it shows this code and allow the iPad. The app goes on by itself.</string>
+		</dict>
+	</dict>
+	<key>Read from the first page on this iPhone – MatPaper suggests the rest in the inbox.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Read from the first page on this iPhone – MatPaper suggests the rest in the inbox.</string>
+			<key>ipad</key>
+			<string>Read from the first page on this iPad – MatPaper suggests the rest in the inbox.</string>
+		</dict>
+	</dict>
+	<key>Remove from this iPhone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Remove from this iPhone</string>
+			<key>ipad</key>
+			<string>Remove from this iPad</string>
+		</dict>
+	</dict>
+	<key>The NAS cannot be reached. Is the iPhone in the same network?</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>The NAS cannot be reached. Is the iPhone in the same network?</string>
+			<key>ipad</key>
+			<string>The NAS cannot be reached. Is the iPad in the same network?</string>
+		</dict>
+	</dict>
+	<key>The lists and the documents opened stay on this iPhone, so they open offline too. Scans wait in the queue until MatPaper is reachable.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>The lists and the documents opened stay on this iPhone, so they open offline too. Scans wait in the queue until MatPaper is reachable.</string>
+			<key>ipad</key>
+			<string>The lists and the documents opened stay on this iPad, so they open offline too. Scans wait in the queue until MatPaper is reachable.</string>
+		</dict>
+	</dict>
+	<key>This document was not opened on this iPhone before: it needs MatPaper.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>This document was not opened on this iPhone before: it needs MatPaper.</string>
+			<key>ipad</key>
+			<string>This document was not opened on this iPad before: it needs MatPaper.</string>
+		</dict>
+	</dict>
+	<key>This document was not opened on this iPhone before: it needs the NAS.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>This document was not opened on this iPhone before: it needs the NAS.</string>
+			<key>ipad</key>
+			<string>This document was not opened on this iPad before: it needs the NAS.</string>
+		</dict>
+	</dict>
+	<key>You allow this iPhone in MatPaper in the browser. The app never sees your password.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>You allow this iPhone in MatPaper in the browser. The app never sees your password.</string>
+			<key>ipad</key>
+			<string>You allow this iPad in MatPaper in the browser. The app never sees your password.</string>
+		</dict>
+	</dict>
+	<!-- device: end -->
 </dict>
 </plist>

@@ -1,4 +1,5 @@
 import MatKit
+import PDFKit
 import QuickLook
 import SwiftUI
 import UIKit
@@ -7,6 +8,11 @@ import UIKit
 /// filing, the invoice facts, the recognised text; edit, share, analyse again, delete – each only where `/me` and the document allow it.
 struct DocumentView: View {
     @Environment(\.dismiss) private var dismiss
+    /// In the split view of the iPad the page is no pushed page: closing it (after a delete) clears the choice of the list.
+    @Environment(\.closeDocument) private var closeDocument
+    @WideLayout private var wide
+    /// The width the page has: from 760 points the file itself is shown large beside the facts.
+    @State private var width: CGFloat = 0
     let store: PaperStore
     @State private var document: PaperDocument
     @State private var suggestions: Suggestions?
@@ -43,13 +49,19 @@ struct DocumentView: View {
     private var canFile: Bool { (me?.canFile ?? false) && document.editable }
     private var canDelete: Bool { (me?.canDelete ?? false) && document.ownerActions }
 
+    /// A wide page (the iPad, the review with the sidebar and the list put aside): the file on the left, the facts beside it.
+    private var sideBySide: Bool {
+        wide && width >= 760
+    }
+
     var body: some View {
-        List {
+        arranged(List {
+            if !sideBySide {
             Section {
                 Button(action: open) {
                     ThumbnailView(document: document, store: store, corner: 10)
                         .aspectRatio(0.707, contentMode: .fit)
-                        .frame(maxHeight: flow == nil ? 420 : 470)
+                        .frame(maxHeight: wide ? 640 : flow == nil ? 420 : 470)
                         .frame(maxWidth: .infinity)
                         .overlay {
                             if opening { ProgressView().controlSize(.large) }
@@ -59,6 +71,7 @@ struct DocumentView: View {
                 .accessibilityLabel(Text("Open the document"))
                 .accessibilityIdentifier("openFile")
                 .listRowBackground(Color.clear)
+            }
             }
 
             if flow != nil, let error {
@@ -141,7 +154,7 @@ struct DocumentView: View {
                         .foregroundStyle(.red)
                 }
             }
-        }
+        })
         .navigationTitle(Text(verbatim: document.title))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -237,12 +250,35 @@ struct DocumentView: View {
 
     // MARK: - parts
 
+    /// The page as it is laid out: the list of facts alone, or on a wide page the file large on the left and the facts in a column beside it.
+    @ViewBuilder
+    private func arranged<Content: View>(_ list: Content) -> some View {
+        Group {
+            if sideBySide {
+                HStack(spacing: 0) {
+                    LargeDocumentPreview(document: document, store: store, open: open, opening: opening)
+                    Divider()
+                    list
+                        .frame(width: min(440, width * 0.42))
+                }
+            } else {
+                list
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// The page closes: pushed it goes back, in the split view of the iPad the list's choice is cleared.
+    private func close() {
+        if let closeDocument { closeDocument() } else { dismiss() }
+    }
+
     /// A decision is made: in the review the next document comes, else the page closes.
     private func finish(_ outcome: InboxFlow.Outcome) {
         if let flow {
             flow.done(outcome)
         } else {
-            dismiss()
+            close()
         }
     }
 
@@ -372,7 +408,7 @@ struct DocumentView: View {
                     .accessibilityIdentifier("confirm")
                     if me?.hasInbox == true && document.mayBeIgnored {
                         Button {
-                            run { try await store.ignore(document); dismiss() }
+                            run { try await store.ignore(document); close() }
                         } label: {
                             Label("Ignore", systemImage: "eye.slash")
                         }
@@ -702,4 +738,85 @@ struct ActivityView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// The file of a document large (the iPad): a PDF with its pages to scroll and zoom (PDFKit), a picture as it is, else the first page MatPaper drew;
+/// the button at the top right opens it in QuickLook (search, markup, share).
+struct LargeDocumentPreview: View {
+    let document: PaperDocument
+    let store: PaperStore
+    let open: () -> Void
+    let opening: Bool
+    @State private var file: URL?
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let file, file.pathExtension.lowercased() == "pdf" {
+                    PDFFileView(url: file)
+                } else if let file, let image = UIImage(contentsOfFile: file.path) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(24)
+                } else {
+                    ThumbnailView(document: document, store: store, corner: 10)
+                        .aspectRatio(0.707, contentMode: .fit)
+                        .padding(24)
+                        .onTapGesture(perform: open)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Button(action: open) {
+                if opening {
+                    ProgressView()
+                } else {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+            .buttonStyle(.bordered)
+            .padding(16)
+            .accessibilityLabel(Text("Open the document"))
+            .accessibilityIdentifier("openFile")
+        }
+        .background(Color(.secondarySystemBackground))
+        .task(id: document.id) {
+            // a file opened before opens offline too; without one the first page stays
+            file = try? await FileCache.file(of: document, store: store)
+        }
+    }
+}
+
+/// A PDF to scroll through and zoom.
+struct PDFFileView: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .secondarySystemBackground
+        view.document = PDFDocument(url: url)
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document?.documentURL != url {
+            view.document = PDFDocument(url: url)
+        }
+    }
+}
+
+/// What closes the page of a document that is not pushed (the detail of the split view of the iPad).
+struct CloseDocumentKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var closeDocument: (() -> Void)? {
+        get { self[CloseDocumentKey.self] }
+        set { self[CloseDocumentKey.self] = newValue }
+    }
 }

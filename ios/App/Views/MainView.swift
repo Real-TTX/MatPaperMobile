@@ -9,6 +9,9 @@ struct RootView: View {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MATPAPER_WIDGET_GALLERY"] == "1" {
             WidgetGallery()
+        } else if ProcessInfo.processInfo.environment["MATPAPER_NARROW"] == "1" {
+            // the screenshots of a narrow window on the iPad (Slide Over, a third of the screen): XCUITest cannot make one
+            content.environment(\.horizontalSizeClass, .compact)
         } else {
             content
         }
@@ -33,14 +36,25 @@ struct RootView: View {
     }
 }
 
-/// The tabs: Documents · Inbox · Scan · Tasks (an administrator of a MatPaper with `tasks`) · Settings.
+/// The tabs: Documents · Inbox · Scan · Tasks (an administrator of a MatPaper with `tasks`) · Settings; on a wide screen (an iPad) the sidebar of
+/// `PaperSplitView` instead.
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @WideLayout private var wide
     let store: PaperStore
 
     var body: some View {
+        if wide {
+            PaperSplitView(store: store)
+                .task { await store.refresh() }
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         @Bindable var model = model
-        TabView(selection: $model.tab) {
+        return TabView(selection: $model.tab) {
             DocumentsView(store: store)
                 .tabItem { Label("Documents", systemImage: "doc.text") }
                 .tag(MainTab.documents)

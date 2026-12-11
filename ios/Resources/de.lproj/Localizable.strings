@@ -416,3 +416,7 @@
 "Tap to put it back" = "Antippen nimmt ihn zurück";
 "Tap to take it" = "Antippen übernimmt ihn";
 "Confirming files it as" = "Übernehmen legt es so ab";
+
+/* the iPad: the split view */
+"No document chosen" = "Kein Dokument gewählt";
+"Choose a document in the list." = "Wähle ein Dokument in der Liste.";
