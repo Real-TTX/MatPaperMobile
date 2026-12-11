@@ -176,10 +176,7 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
 - No notes and no saved views in MatPaper: it has neither (10.12.2026); a library has its saved searches. The trash (`review=deleted`, restore) is in the store but has no page yet.
 - Strings: English keys, `Resources/de.lproj` (app; `WidgetShared` in both tables), `ShareExtension/de.lproj`, `Widgets/de.lproj`, plurals in the
   stringsdicts; "du".
-- Icon: MatPaper's OWN mark (user 11.12.2026 "matpaper hat falsches icon?" – it wore ThixPaper's filed sheet): the white paper clip on #268538 of
-  MatPaper `src/MatPaper/wwwroot/icons/maskable.svg` (full bleed, the clip in the safe area – the same picture as MatPaper's `apple-touch-icon.png`,
-  the icon of its web app on the home screen), rendered with resvg at 1024 px (`AppIcon.png`) and 256 px (`Logo.imageset`, the head of the settings and
-  the welcome) as RGB without an alpha channel. Never draw another mark here: when MatPaper's logo changes, render its `maskable.svg` again.
+- Icon: MatPaper's icon, the icon of the Matthix icon system (Matthix.Apps `docs/ICONS.md`, 11.12.2026: one main colour as the tile, the motif in white: a filed sheet with a paper clip on #268538) – the same icon on web, desktop and iOS. Source: `Matthix.Apps/proposals/icon-system/icons/MatPaper-bleed.svg` (full bleed; once the product's own repository has `branding/icon-bleed.svg`, that one), rendered with `node Matthix.Apps/tools/icon-system/render.mjs MatPaper --png bleed 1024 AppIcon.png --rgb` (1024 px, RGB without alpha) and `… --png bleed 256 Logo.png --rgb` (`Logo.imageset`, 256 px). Never drawn by hand here (no CoreGraphics, no own SVG): when the icon changes, render both again.
 
 ## Build / test
 
