@@ -1,0 +1,184 @@
+import CoreImage
+import Foundation
+import Observation
+import UIKit
+import Vision
+
+/// The number of a label of a paper original – MatPaper's `BarcodeOptions.ParseAsnLoosely` (the code scanned to FIND a document): `ASN00017`,
+/// `asn 17`, `ASN-17` with the letters of this MatPaper, else a bare number (`17`, `00017`), else a label with the default letters `ASN`.
+enum ArchiveLabel {
+    static func number(in code: String, prefix: String?) -> Int64? {
+        let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let letters = (prefix?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? "ASN"
+        if let number = match(text, letters: letters) { return number }
+        // a bare number, or the default letters after the letters were changed
+        return match(text, letters: "ASN", optional: true)
+    }
+
+    private static func match(_ text: String, letters: String, optional: Bool = false) -> Int64? {
+        let escaped = NSRegularExpression.escapedPattern(for: letters)
+        let pattern = optional ? "^(?:\(escaped)[\\s\\-_:]*)?(\\d{1,12})$" : "^\(escaped)[\\s\\-_:]*(\\d{1,12})$"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let found = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(found.range(at: 1), in: text), let number = Int64(text[range]), number > 0 else {
+            return nil
+        }
+        return number
+    }
+}
+
+/// A code in the picture of the camera: what it says and where it is (normalised, upright, top-left origin – as `Quad`).
+struct FoundCode: Equatable, Sendable {
+    let payload: String
+    let box: CGRect
+}
+
+/// The codes of a frame: QR, Code 128 (MatPaper's labels), and the other usual ones, by Vision on the device.
+enum LabelDetector {
+    static let symbologies: [VNBarcodeSymbology] = [.qr, .code128, .dataMatrix, .code39, .ean13, .aztec, .pdf417]
+
+    static func detect(in buffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> [FoundCode] {
+        run(VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation))
+    }
+
+    static func detect(in image: CGImage, orientation: CGImagePropertyOrientation) -> [FoundCode] {
+        run(VNImageRequestHandler(cgImage: image, orientation: orientation))
+    }
+
+    private static func run(_ handler: VNImageRequestHandler) -> [FoundCode] {
+        let request = VNDetectBarcodesRequest()
+        #if targetEnvironment(simulator)
+        // the simulator cannot run the learned readers of revisions 3 and 4 (they find nothing there): the first one reads QR and Code 128 as well
+        request.revision = VNDetectBarcodesRequestRevision1
+        request.symbologies = [.qr, .code128, .dataMatrix, .code39, .ean13, .aztec, .pdf417].filter { (try? request.supportedSymbologies())?.contains($0) ?? true }
+        #else
+        request.symbologies = symbologies
+        #endif
+        guard (try? handler.perform([request])) != nil else { return [] }
+        return (request.results ?? []).compactMap { observation in
+            guard let payload = observation.payloadStringValue, !payload.isEmpty else { return nil }
+            // Vision: bottom-left origin
+            let box = observation.boundingBox
+            return FoundCode(payload: payload, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
+        }
+    }
+}
+
+/// What the label scanner is for: finding the document of a label, or reading a number into the editor of a document.
+enum LabelPurpose {
+    case find
+    /// The number for the document `documentID` (its editor): one another document has is not offered.
+    case pick(documentID: Int64, onPick: (Int64) -> Void)
+}
+
+/// The label scanner's state, as MatPaper's web scanner: a label read is shown with what it found and WAITS – "Öffnen"/"Übernehmen" goes on,
+/// "Nochmal scannen" turns it down (the code turned down is not offered again while it stays in the picture). The lookup is the caller's.
+@MainActor
+@Observable
+final class LabelReader {
+    enum Result: Equatable {
+        /// A code that is no archive number.
+        case other(String)
+        case looking(Int64)
+        case found(Int64, PaperDocument)
+        case missing(Int64)
+        case failed(Int64, String)
+
+        var isOther: Bool {
+            if case .other = self { return true }
+            return false
+        }
+
+        var number: Int64? {
+            switch self {
+            case .other: return nil
+            case .looking(let number), .found(let number, _), .missing(let number), .failed(let number, _): return number
+            }
+        }
+    }
+
+    private(set) var result: Result?
+    /// The codes in the picture now (outlined).
+    private(set) var codes: [FoundCode] = []
+    @ObservationIgnored private var refused: Set<String> = []
+    @ObservationIgnored private var lookup: (Int64) async throws -> PaperDocument?
+    @ObservationIgnored private var prefix: String?
+    @ObservationIgnored private var lastOther = Date.distantPast
+    @ObservationIgnored private var payloadShown: String?
+
+    init(prefix: String?, lookup: @escaping (Int64) async throws -> PaperDocument?) {
+        self.prefix = prefix
+        self.lookup = lookup
+    }
+
+    /// The codes of one frame.
+    func observe(_ found: [FoundCode]) {
+        codes = found
+        let payloads = Set(found.map(\.payload))
+        // a code turned down may come again once it left the picture
+        refused.formIntersection(payloads)
+        // a code that is no number is said only while it is there
+        if case .other(let payload) = result, !payloads.contains(payload), Date().timeIntervalSince(lastOther) > 1.5 {
+            result = nil
+        }
+        guard result == nil || isOtherOnly else { return }
+        let fresh = found.filter { !refused.contains($0.payload) }
+        if let label = fresh.first(where: { ArchiveLabel.number(in: $0.payload, prefix: prefix) != nil }),
+           let number = ArchiveLabel.number(in: label.payload, prefix: prefix) {
+            payloadShown = label.payload
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            result = .looking(number)
+            Task { await look(number) }
+        } else if let other = fresh.first {
+            if result == nil { UISelectionFeedbackGenerator().selectionChanged() }
+            result = .other(other.payload)
+            lastOther = Date()
+        }
+    }
+
+    private var isOtherOnly: Bool { result?.isOther ?? false }
+
+    private func look(_ number: Int64) async {
+        do {
+            let document = try await lookup(number)
+            guard result == .looking(number) else { return }
+            result = document.map { .found(number, $0) } ?? .missing(number)
+        } catch {
+            guard result == .looking(number) else { return }
+            result = .failed(number, error.localizedDescription)
+        }
+    }
+
+    /// "Nochmal scannen": this label is not offered again while it stays in the picture.
+    func again() {
+        if let payloadShown { refused.insert(payloadShown) }
+        if case .other(let payload) = result { refused.insert(payload) }
+        payloadShown = nil
+        result = nil
+    }
+
+    func reset() {
+        codes = []
+        result = nil
+        payloadShown = nil
+    }
+}
+
+extension PaperStore {
+    /// The document with this archive number – asked of MatPaper (a number in `q` is looked up as an archive number; only the one with exactly
+    /// that number counts, in the inbox too), offline among the documents this iPhone keeps.
+    func document(archiveNumber number: Int64) async throws -> PaperDocument? {
+        let kept = { (self.recent + self.inbox).first { $0.archiveSerialNumber == number } }
+        guard let api else { return kept() }
+        do {
+            var filter = DocumentFilter()
+            filter.text = String(number)
+            let page = try await api.documents(filter, review: "any", pageSize: 50)
+            return page.items.first { $0.archiveSerialNumber == number }
+        } catch let error as URLError {
+            if let document = kept() { return document }
+            throw error
+        }
+    }
+}

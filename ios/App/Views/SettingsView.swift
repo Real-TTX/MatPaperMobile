@@ -22,7 +22,7 @@ struct SettingsView: View {
     @State private var adding = false
     @State private var cacheSize = FileCache.size()
     @State private var addingLibrary = false
-    @AppStorage("scan.openWithTab") private var openWithTab = true
+    @AppStorage("scan.openWithTab") private var openWithTab = false
     @AppStorage("scan.automatic") private var automatic = true
     @AppStorage("scan.filter") private var filter = PageFilter.document.rawValue
 

@@ -3,18 +3,22 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Scan: the document camera, a file of Files, photos (made one PDF) – into the inbox of a MatPaper, through the queue (it goes on offline and after
-/// the app was left). Below the queue and what went up last.
+/// Scan: the ways in, each said once – the document camera, the label of a paper original (only where this MatPaper has archive numbers: it finds
+/// the document), photos (made one PDF), a file of Files – into the inbox of a MatPaper, through the queue (it goes on offline and after the app was
+/// left). Below the queue and what went up last. The camera opens on a tap (or with the tab: Settings › Scan, off by default – user 11.12.2026
+/// "Es öffnet direkt Dokument Scannen … fühlt sich komisch an").
 struct ScanView: View {
     @Environment(AppModel.self) private var model
     /// The MatPaper or library the scans go into first (the upload sheet may choose another).
     let connectionID: String
-    @State private var camera = false
+    @State private var camera: ScanCamera.Mode?
+    /// The document of a label, opened once the camera is closed (a route while the cover goes away was lost).
+    @State private var opening: Int64?
     @State private var importing = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var upload: UploadSource?
     @State private var error: String?
-    @AppStorage("scan.openWithTab") private var openWithTab = true
+    @AppStorage("scan.openWithTab") private var openWithTab = false
     /// The first visit of the tab opens the camera too (the tab is made when it is first chosen: no change of the tab is seen then).
     @State private var visited = false
     private var queue: UploadQueue { UploadQueue.shared }
@@ -35,17 +39,36 @@ struct ScanView: View {
                     .accessibilityIdentifier("scan")
 
                     PhotosPicker(selection: $photos, maxSelectionCount: 30, matching: .images) {
-                        Label("From Photos", systemImage: "photo.on.rectangle")
+                        ScanWayRow(title: String(localized: "From Photos"), detail: String(localized: "Photos of letters are straightened like a scan"),
+                                   symbol: "photo.on.rectangle")
                     }
                     .accessibilityIdentifier("photos")
                     Button {
                         importing = true
                     } label: {
-                        Label("From Files", systemImage: "folder")
+                        ScanWayRow(title: String(localized: "From Files"), detail: String(localized: "PDFs, pictures, e-invoices and ZIP archives as they are"),
+                                   symbol: "folder")
                     }
                     .accessibilityIdentifier("files")
+                } header: {
+                    Text("Into the inbox")
                 } footer: {
                     Text("It lands in the inbox of \(model.currentConnection?.name ?? "MatPaper"); MatPaper reads the text and suggests the filing.")
+                }
+
+                if labelSetup != nil {
+                    Section {
+                        Button {
+                            scan(.label)
+                        } label: {
+                            ScanWayRow(title: String(localized: "Scan a label"),
+                                       detail: String(localized: "The archive number on a paper original – opens its document"),
+                                       symbol: "qrcode.viewfinder")
+                        }
+                        .accessibilityIdentifier("scanLabel")
+                    } header: {
+                        Text("Find a paper original")
+                    }
                 }
 
                 if let error {
@@ -92,12 +115,17 @@ struct ScanView: View {
                     ConnectionSwitcher()
                 }
             }
-            .fullScreenCover(isPresented: $camera) {
-                ScannerView { pages in
-                    camera = false
+            .fullScreenCover(item: $camera, onDismiss: {
+                if let opening {
+                    self.opening = nil
+                    model.route(.document(opening))
+                }
+            }) { mode in
+                ScannerView(mode: mode, labels: labelSetup) { pages in
+                    camera = nil
                     upload = .pages(ScannedPages(pages: pages))
                 } onCancel: {
-                    camera = false
+                    camera = nil
                 }
             }
             .sheet(item: $upload) { source in
@@ -141,15 +169,26 @@ struct ScanView: View {
         scan()
     }
 
-    private func scan() {
+    private func scan(_ mode: ScanCamera.Mode = .document) {
         error = nil
         #if DEBUG
-        if FakeScan.isOn {
+        if FakeScan.isOn && mode == .document {
             upload = .pages(FakeScan.pages())
             return
         }
         #endif
-        camera = true
+        camera = mode
+    }
+
+    /// The label scanner of the MatPaper shown, while it has archive numbers (a library on a NAS has none).
+    private var labelSetup: LabelSetup? {
+        guard let store = model.current, let me = store.me, me.archiveNumbers?.enabled == true else { return nil }
+        return LabelSetup(purpose: .find, prefix: me.archiveNumbers?.prefix, text: me.archiveText,
+                          lookup: { try await store.document(archiveNumber: $0) },
+                          open: { id in
+                              opening = id
+                              camera = nil
+                          })
     }
 
     /// The files chosen, copied out of their place (Files gives access only for a moment).
@@ -500,5 +539,34 @@ struct OutboxRow: View {
             default: return String(localized: "In the inbox – \(item.created.formatted(date: .omitted, time: .shortened))")
             }
         }
+    }
+}
+
+extension ScanCamera.Mode: Identifiable {
+    var id: String { rawValue }
+}
+
+/// A way into MatPaper on the page Scannen: what it is and, below, what it does.
+struct ScanWayRow: View {
+    let title: String
+    let detail: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(MatTheme.paperGreenText)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                // a button's label takes the tint: only the symbol is green
+                Text(verbatim: title)
+                    .foregroundStyle(Color(uiColor: .label))
+                Text(verbatim: detail)
+                    .font(.caption)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

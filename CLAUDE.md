@@ -114,8 +114,21 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   counts, else the whole photo. `ScanPage` keeps the original, the quad, the quarter turns and the look (`PageFilter`: document = Core Image's document
   enhancer – the default, Settings › Scan –, photo, gray, black and white) and the page drawn (`PageRenderer.render`: perspective correction, the
   filter, the turn, ≤ 1800 px). `ScannerView`: the outline over the picture (`QuadShape`, `PictureMapping` aspect fill/fit), hints, torch, Auto/Manuell
-  (`scan.automatic`), the last page with the count, Fertig. **Faster:** choosing the tab Scannen opens the camera at once (`scan.openWithTab`, on by
-  default), as do the widget and the control. `UploadSheet`: the pages as tiles – a tap opens `PageEditorView` (the four corners dragged on the
+  (`scan.automatic`), the last page with the count, Fertig. **The page Scannen** (user 11.12.2026: "Es öffnet direkt Dokument Scannen … Gibt aber noch
+  Barcode Scannen? … fühlt sich komisch an"): the ways in, each with what it does (`ScanWayRow`) – Dokument scannen, Aus Fotos, Aus Dateien under
+  "In den Eingang", and "Papier-Original finden › Etikett scannen" while the MatPaper has archive numbers; the camera opens on a tap
+  (`scan.openWithTab`, Settings › Scan, now OFF by default), the widget, the control and `matpaper://scan` still open it at once.
+  **Labels** (`App/Scan/LabelReader.swift`, `LabelViews.swift`; MatPaper README "Scanning a label with the phone"): `ScanCamera.mode` document |
+  label – in label mode the frames go through `LabelDetector` (Vision's `VNDetectBarcodesRequest`: QR, Code 128 …; the simulator runs only revision 1 –
+  3 and 4 find nothing there) instead of the outline; `ArchiveLabel.number` = MatPaper's `ParseAsnLoosely` (the prefix of `/me`, a bare number, the
+  default `ASN`); `LabelReader` as MatPaper's web scanner: a label read is shown and WAITS (`LabelResultCard`: the number, the document –
+  `PaperStore.document(archiveNumber:)`: `q=<n>&review=any`, only the exact number, offline the kept ones –, Öffnen / Nochmal scannen; the one
+  turned down is not offered again while it stays in the picture; a code that is no label is said, not looked up). `ScannerView(mode:labels:)` with a
+  `LabelSetup` (purpose `find` or `pick(documentID:)`): the switch Dokument | Etikett at the bottom (not for `pick`), the codes framed (`CodeBox`,
+  green = a label). Opened from Scannen, the bar of Dokumente (`scanLabel`) and the editor's archive number (`scanArchiveLabel`: `pick` – a number
+  another document has is not offered); "Öffnen" with pages taken asks to discard them first; the route follows when the cover is gone (`onDismiss`).
+  Only a MatPaper with `archiveNumbers.enabled` (a NAS library has none). DEBUG: the simulated camera in label mode holds a letter with the label
+  `MATPAPER_FAKE_LABEL` (default `ASN00003`, a QR made by Core Image). Tests `LabelReaderTests`, tour `test7Labels` (32–32e, light and dark). `UploadSheet`: the pages as tiles – a tap opens `PageEditorView` (the four corners dragged on the
   original with a loupe, kept convex; turn, look, "Neu erkennen", "Ganzes Foto", a preview of the result), the menu of a tile turns, moves, deletes;
   "Weitere Seiten" opens the scanner with the pages; the title read on the device (`TitleSuggestion`: Vision, the tallest line of the upper half that
   is no date/mail/address – sent with `upload-filing` and into a library's sidecar), the MatPaper. Photos are cut and straightened as scans; Files
@@ -184,7 +197,8 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
 - **MatPaper**: `scripts/mac.sh test|screenshots|run|archive`; its own simulator "MatPaper iPhone 18 Pro Max"
   (`SIM_UDID=80F3215E-BAFD-467A-94C4-C607965674FD`), a worktree builds in `MAC_DIR=Development/MatPaperMobile-<name>/ios`. The throwaway test MatPaper: ve-docker-2
   `~/matpaper-mobile-test` (`docker compose`, image `ghcr.io/real-ttx/matpaper:latest`, http://10.10.238.204:14840, invented letters only);
-  `node scripts/test-token.mjs http://10.10.238.204:14840 --seed` sets it up (admin@example.com / Start12345, a storage location "Archiv",
+  `node scripts/test-token.mjs http://10.10.238.204:14840 --seed` sets it up (admin@example.com / Start12345, archive numbers on – the eight filed
+  letters carry ASN 00001 – 00008 –, a storage location "Archiv",
   eleven drawn letters – eight filed, three in the inbox (the Quittung's letterhead and web address make MatPaper suggest two new names – once the
   tour made "Bäckerei Sonnenschein GmbH", it is the existing one –; the Abschlagsplan gets the Stadtwerke by itself; a letter missing by its file name is uploaded again, so a changed letter is deleted on the test MatPaper and seeded anew) – and, for an administrator with `tasks`, two import rules ("Scanner Flur" on `/data/scanner`, "Rechnungen Postfach" switched off on an invented server) and the backup "Nachts sichern", each run once) and prints the key of a device sign-in – keep it in the scratchpad, never print or commit it.
   DEBUG hooks (`Shared/Account.swift`, `App/Scanner.swift`): `MATPAPER_SERVER` + `MATPAPER_TOKEN` = the connection `test-matpaper` (`MATPAPER_KEEP=1`

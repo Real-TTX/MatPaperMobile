@@ -17,7 +17,25 @@ final class ScanCamera: NSObject {
         case failed(String)
     }
 
+    /// What the camera looks for: a document to take (the outline, the hold) or the code of a label (`LabelReader`).
+    enum Mode: String, Equatable {
+        case document
+        case label
+    }
+
     private(set) var state = State.starting
+    var mode = Mode.document {
+        didSet {
+            guard mode != oldValue else { return }
+            labelMode = mode == .label
+            quad = nil
+            holdProgress = 0
+            codes = []
+        }
+    }
+    /// The codes in the picture now (label mode); `codeFrames` counts the frames read, so a view hears of every one.
+    private(set) var codes: [FoundCode] = []
+    private(set) var codeFrames = 0
     /// The document in the picture now (normalised, upright), nil when there is none.
     private(set) var quad: Quad?
     /// The size of the upright frames, to lay the outline over the picture.
@@ -45,6 +63,7 @@ final class ScanCamera: NSObject {
     @ObservationIgnored private var lastPrint: [UInt8] = []
     @ObservationIgnored nonisolated(unsafe) private var lastAnalysis = Date.distantPast
     @ObservationIgnored nonisolated(unsafe) private var analysing = false
+    @ObservationIgnored nonisolated(unsafe) private var labelMode = false
     /// The orientation the frames are read in (Vision, the fingerprint): `.right` upright, `.up`/`.down` across.
     @ObservationIgnored nonisolated(unsafe) private var frameOrientation = CGImagePropertyOrientation.right
     @ObservationIgnored private var rotation: AVCaptureDevice.RotationCoordinator?
@@ -60,8 +79,10 @@ final class ScanCamera: NSObject {
     static var isFake: Bool { ProcessInfo.processInfo.environment["MATPAPER_FAKE_CAMERA"] == "1" }
     #endif
 
-    init(pages: [ScanPage] = []) {
+    init(pages: [ScanPage] = [], mode: Mode = .document) {
         self.pages = pages
+        self.mode = mode
+        labelMode = mode == .label
         super.init()
     }
 
@@ -209,9 +230,17 @@ final class ScanCamera: NSObject {
         }
     }
 
+    /// One frame read for codes (label mode).
+    private func observe(codes found: [FoundCode], size: CGSize) {
+        guard mode == .label else { return }
+        frameSize = size
+        codes = found
+        codeFrames &+= 1
+    }
+
     /// Takes the page now (the button, or the hold).
     func capture() {
-        guard !busy else { return }
+        guard !busy, mode == .document else { return }
         busy = true
         autoCapture.took(quad, print: lastPrint)
         holdProgress = 0
@@ -261,10 +290,20 @@ final class ScanCamera: NSObject {
     }
 
     private func tickFake() {
-        let frame = FakeCamera.frame(sheet: Date() < fakeGapUntil ? nil : fakeSheet)
+        let frame = mode == .label ? FakeCamera.labelFrame() : FakeCamera.frame(sheet: Date() < fakeGapUntil ? nil : fakeSheet)
         fakeFrame = frame
         guard let cgImage = frame.cgImage, !analysing else { return }
         analysing = true
+        if mode == .label {
+            Task.detached(priority: .userInitiated) {
+                let codes = LabelDetector.detect(in: cgImage, orientation: .up)
+                await MainActor.run {
+                    self.analysing = false
+                    self.observe(codes: codes, size: CGSize(width: cgImage.width, height: cgImage.height))
+                }
+            }
+            return
+        }
         Task.detached(priority: .userInitiated) {
             let quad = DocumentDetector.detect(in: cgImage, orientation: .up)
             let print = Fingerprint.of(CIImage(cgImage: cgImage))
@@ -294,11 +333,19 @@ extension ScanCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
         lastAnalysis = now
         // the back camera delivers landscape frames: `.right` reads them upright on a phone held upright, `.up`/`.down` on an iPad held across
         let orientation = frameOrientation
-        let quad = DocumentDetector.detect(in: buffer, orientation: orientation)
-        let print = Fingerprint.of(CIImage(cvPixelBuffer: buffer).oriented(orientation))
         let turned = orientation == .right || orientation == .left
         let size = turned ? CGSize(width: CVPixelBufferGetHeight(buffer), height: CVPixelBufferGetWidth(buffer))
                           : CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        if labelMode {
+            let codes = LabelDetector.detect(in: buffer, orientation: orientation)
+            Task { @MainActor in
+                self.analysing = false
+                self.observe(codes: codes, size: size)
+            }
+            return
+        }
+        let quad = DocumentDetector.detect(in: buffer, orientation: orientation)
+        let print = Fingerprint.of(CIImage(cvPixelBuffer: buffer).oriented(orientation))
         Task { @MainActor in
             self.analysing = false
             self.observe(quad, size: size, print: print)
@@ -349,6 +396,58 @@ enum FakeCamera {
             content.draw(in: page)
             cg.restoreGState()
         }
+    }
+
+    /// The desk with a filed letter whose label (`MATPAPER_FAKE_LABEL`, default `ASN00003`, as MatPaper prints it: a QR code and the number) is
+    /// held into the picture.
+    static func labelFrame() -> UIImage {
+        let payload = ProcessInfo.processInfo.environment["MATPAPER_FAKE_LABEL"] ?? "ASN00003"
+        let size = CGSize(width: 1080, height: 1440)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            UIColor(red: 0.24, green: 0.18, blue: 0.13, alpha: 1).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+            cg.saveGState()
+            cg.translateBy(x: size.width / 2, y: size.height / 2 + 120)
+            cg.rotate(by: 0.04)
+            let page = CGRect(x: -420, y: -560, width: 840, height: 1190)
+            cg.setShadow(offset: CGSize(width: 0, height: 8), blur: 24, color: UIColor.black.withAlphaComponent(0.5).cgColor)
+            UIColor(white: 0.97, alpha: 1).setFill()
+            cg.fill(page)
+            cg.setShadow(offset: .zero, blur: 0)
+            // lines of a letter
+            UIColor(white: 0.78, alpha: 1).setFill()
+            for row in 0..<14 {
+                cg.fill(CGRect(x: page.minX + 70, y: page.minY + 420 + CGFloat(row) * 44, width: row % 4 == 3 ? 420 : 700, height: 14))
+            }
+            // the label at the top right: the QR code and its number
+            let label = CGRect(x: page.maxX - 380, y: page.minY + 60, width: 320, height: 170)
+            UIColor.white.setFill()
+            cg.fill(label)
+            UIColor(white: 0.85, alpha: 1).setStroke()
+            cg.stroke(label, width: 2)
+            if let qr = qrCode(payload, side: 140) {
+                qr.draw(in: CGRect(x: label.minX + 15, y: label.minY + 15, width: 140, height: 140))
+            }
+            let digits = payload.filter(\.isNumber)
+            let text = "ASN\n" + digits as NSString
+            text.draw(in: CGRect(x: label.minX + 170, y: label.minY + 45, width: 140, height: 100),
+                      withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.black])
+            cg.restoreGState()
+        }
+    }
+
+    private static func qrCode(_ text: String, side: CGFloat) -> UIImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: side / output.extent.width, y: side / output.extent.height))
+        guard let cgImage = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }
 #endif

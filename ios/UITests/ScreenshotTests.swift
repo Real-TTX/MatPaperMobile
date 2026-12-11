@@ -358,6 +358,76 @@ final class ScreenshotTests: XCTestCase {
         shot(app, "74-task-exports" + suffix)
     }
 
+    /// The label of a paper original (the test MatPaper has archive numbers and ASN 00001 – 00008 on its filed letters; the simulated camera holds
+    /// `ASN00003` = "Einkommensteuerbescheid 2025" into the picture): from the page Scannen it opens the document; the scanner switches between
+    /// Dokument and Etikett; in the editor of ANOTHER document the number is not offered (it belongs to the Einkommensteuerbescheid). Writes nothing.
+    func test7Labels() throws {
+        guard server != nil else { throw XCTSkip("no test MatPaper") }
+        for (appearance, suffix) in [("light", ""), ("dark", "-dark")] {
+            let app = launch(appearance: appearance)
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "document").firstMatch.waitForExistence(timeout: 20))
+            tab(app, "Scannen")
+            let label = app.buttons["scanLabel"]
+            XCTAssertTrue(label.waitForExistence(timeout: 10), "the page Scannen offers the label (archive numbers are on)")
+            shot(app, "32-scan-page-label" + suffix)
+            label.tap()
+
+            let found = app.descendants(matching: .any).matching(identifier: "labelDocument").firstMatch
+            XCTAssertTrue(found.waitForExistence(timeout: 15), "the label's document is found")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Einkommensteuerbescheid'")).firstMatch.exists)
+            XCTAssertTrue(app.staticTexts["labelNumber"].label.contains("ASN 00003"))
+            sleep(1)
+            shot(app, "32b-label-found" + suffix)
+
+            // the scanner switches to documents and back
+            app.buttons["modeDocument"].tap()
+            XCTAssertTrue(app.buttons["shutter"].waitForExistence(timeout: 5))
+            sleep(1)
+            shot(app, "32c-scanner-modes" + suffix)
+            app.buttons["modeLabel"].tap()
+            XCTAssertTrue(found.waitForExistence(timeout: 15))
+
+            // Öffnen: the document in Dokumente
+            // the document mode took a page meanwhile (the simulated camera holds still): Öffnen asks first
+            app.buttons["labelPrimary"].tap()
+            let discard = app.buttons.matching(NSPredicate(format: "label CONTAINS 'verwerfen'")).firstMatch
+            if discard.waitForExistence(timeout: 3) {
+                shot(app, "32x-label-discard" + suffix)
+                discard.tap()
+            }
+            let edit = app.buttons["edit"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 10), "the document opened")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Einkommensteuerbescheid'")).firstMatch.waitForExistence(timeout: 5))
+            sleep(1)
+            shot(app, "32d-label-document" + suffix)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+
+            // the editor of another document: the number read belongs to the Einkommensteuerbescheid
+            let search = app.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            search.tap()
+            search.typeText("Mietvertrag")
+            let other = app.descendants(matching: .any).matching(identifier: "document").firstMatch
+            XCTAssertTrue(other.waitForExistence(timeout: 10))
+            sleep(2)
+            other.tap()
+            XCTAssertTrue(edit.waitForExistence(timeout: 10))
+            edit.tap()
+            let scanNumber = app.buttons["scanArchiveLabel"]
+            if !scanNumber.waitForExistence(timeout: 5) { app.swipeUp() }
+            XCTAssertTrue(scanNumber.waitForExistence(timeout: 5), "the editor reads the label")
+            scanNumber.tap()
+            let taken = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gehört schon'")).firstMatch
+            XCTAssertTrue(taken.waitForExistence(timeout: 15), "a number of another document is not offered")
+            XCTAssertFalse(app.buttons["labelPrimary"].exists)
+            XCTAssertFalse(app.buttons["modeDocument"].exists, "reading a number has no switch")
+            sleep(1)
+            shot(app, "32e-label-taken" + suffix)
+            app.buttons["scannerClose"].tap()
+            app.terminate()
+        }
+    }
+
     /// The widgets in their sizes (the gallery of the app: the simulator cannot place widgets by script).
     func test4Widgets() throws {
         for (appearance, suffix) in [("light", ""), ("dark", "-dark")] {
@@ -469,11 +539,19 @@ final class ScreenshotTests: XCTestCase {
 
     // MARK: - helpers
 
-    /// The tab "Scannen" opens the scanner; the simulated camera's sheet is outlined, taken by itself once it holds still, the next sheet too; Fertig.
+    /// The tab "Scannen" shows its ways in; "Dokument scannen" opens the scanner; the simulated camera's sheet is outlined, taken by itself once it
+    /// holds still, the next sheet too; Fertig.
     private func scanWithTheCamera(_ app: XCUIApplication, suffix: String, shots: Bool, pages: Int = 2) {
         tab(app, "Scannen")
+        let start = app.buttons["scan"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "the page Scannen, not the camera")
+        XCTAssertFalse(app.buttons["shutter"].exists, "the camera opens only on a tap")
+        if shots {
+            shot(app, "29-scan-page" + suffix)
+        }
+        start.tap()
         let shutter = app.buttons["shutter"]
-        XCTAssertTrue(shutter.waitForExistence(timeout: 10), "the tab opens the scanner")
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10), "Dokument scannen opens the scanner")
         if shots {
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, "30-scanner" + suffix)

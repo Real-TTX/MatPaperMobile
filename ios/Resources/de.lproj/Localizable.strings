@@ -420,3 +420,21 @@
 /* the iPad: the split view */
 "No document chosen" = "Kein Dokument gewählt";
 "Choose a document in the list." = "Wähle ein Dokument in der Liste.";
+
+/* The label scanner (archive numbers on paper originals), 11.12.2026 */
+"Label" = "Etikett";
+"Open" = "Öffnen";
+"Use" = "Übernehmen";
+"Scan again" = "Nochmal scannen";
+"Hold the camera over the label" = "Halte die Kamera auf das Etikett";
+"Label read" = "Etikett gelesen";
+"This code is no archive number label" = "Dieser Code ist kein Archivnummer-Etikett";
+"This number belongs to “%@” already." = "Diese Nummer gehört schon zu „%@“.";
+"No document has this number yet – it is free." = "Noch kein Dokument hat diese Nummer – sie ist frei.";
+"No document has this number." = "Kein Dokument hat diese Nummer.";
+"Scan a label" = "Etikett scannen";
+"Scan the label" = "Etikett scannen";
+"The archive number on a paper original – opens its document" = "Die Archivnummer auf einem Papier-Original – öffnet das Dokument";
+"Find a paper original" = "Papier-Original finden";
+"Photos of letters are straightened like a scan" = "Fotos von Briefen werden wie ein Scan begradigt";
+"PDFs, pictures, e-invoices and ZIP archives as they are" = "PDFs, Bilder, E-Rechnungen und ZIP-Archive, wie sie sind";

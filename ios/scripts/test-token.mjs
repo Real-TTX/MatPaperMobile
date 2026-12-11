@@ -68,6 +68,13 @@ if (poll.status !== 200) {
 const { token } = await poll.json();
 
 if (flag === '--seed') {
+  // the archive numbers of the paper originals (System → Archive numbers), for the label scanner of the app
+  const saved = await submit('/System/ArchiveNumbers', {
+    'Setup.Enabled': 'true', 'Setup.AsnPrefix': 'ASN', 'Setup.AsnDigits': '5', 'Setup.SplitAtSeparators': 'true', 'Setup.SeparatorText': 'PATCHT',
+  }, 'Save');
+  if (saved.status >= 400) {
+    throw new Error(`switching the archive numbers on failed (${saved.status})`);
+  }
   await seed(token);
 }
 console.log(token);
@@ -200,6 +207,17 @@ async function seed(token) {
     }
     await api(`documents/${sample.id}`, json('PATCH', { title: sample.title, date: sample.date, review: 'reviewed' }));
   }
+
+  // the filed letters carry the labels ASN 00001 … in their order (the label scanner's fake camera shows ASN00003)
+  const filed = samples.filter((s) => !s.inbox);
+  const all = await api('documents?view=web&review=any&pageSize=500');
+  for (const [index, sample] of filed.entries()) {
+    const doc = all.items.find((d) => d.fileName === sample.file || d.id === sample.id);
+    if (doc && doc.archiveSerialNumber !== index + 1) {
+      await api(`documents/${doc.id}`, json('PATCH', { archiveSerialNumber: index + 1 }));
+    }
+  }
+  console.error(`archive numbers: ASN 00001 – ${String(filed.length).padStart(5, '0')}`);
 
   // MatPaper's tasks for the tab Aufgaben (an administrator): a folder rule that runs (its folder is empty), a mailbox rule switched off (an
   // invented server: its run fails – the history shows a failure), a backup; each run once for the history

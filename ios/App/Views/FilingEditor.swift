@@ -115,6 +115,8 @@ struct FilingEditor: View {
     @State private var location: Int64?
     @State private var saving = false
     @State private var error: String?
+    /// The label of the paper original read with the camera into the number.
+    @State private var scanningLabel = false
 
     init(document: PaperDocument, store: PaperStore, mode: Mode, onDone: @escaping (PaperDocument) -> Void) {
         self.document = document
@@ -154,7 +156,16 @@ struct FilingEditor: View {
                         HStack {
                             TextField(me?.archiveNumbers?.format ?? "ASN", text: $draft.archiveNumber)
                                 .keyboardType(.numberPad)
+                                .accessibilityIdentifier("archiveNumber")
                             if me?.archiveNumbers?.enabled == true {
+                                Button {
+                                    scanningLabel = true
+                                } label: {
+                                    Image(systemName: "qrcode.viewfinder")
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel(Text("Scan the label"))
+                                .accessibilityIdentifier("scanArchiveLabel")
                                 Button("Next free") {
                                     Task {
                                         if let next = try? await store.api?.nextArchiveNumber() {
@@ -193,6 +204,20 @@ struct FilingEditor: View {
             }
             .matReadableWidth()
             .navigationTitle(mode == .confirm ? Text("Check") : Text("Edit"))
+            .fullScreenCover(isPresented: $scanningLabel) {
+                if let me {
+                    let store = store
+                    ScannerView(labels: LabelSetup(purpose: .pick(documentID: document.id) { number in
+                        draft.archiveNumber = String(number)
+                        scanningLabel = false
+                    }, prefix: me.archiveNumbers?.prefix, text: me.archiveText,
+                    lookup: { try await store.document(archiveNumber: $0) })) { _ in
+                        scanningLabel = false
+                    } onCancel: {
+                        scanningLabel = false
+                    }
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

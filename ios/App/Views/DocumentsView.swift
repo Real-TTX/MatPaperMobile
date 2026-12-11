@@ -14,6 +14,9 @@ struct DocumentsView: View {
     var selection: Binding<Int64?>?
     @State private var query: DocumentQuery
     @State private var showFilter = false
+    /// The label scanner (the barcode of the bar): the label of a paper original opens its document, as the barcode of MatPaper's header.
+    @State private var scanningLabel = false
+    @State private var opening: Int64?
     @State private var path = NavigationPath()
 
     init(store: PaperStore, selection: Binding<Int64?>? = nil) {
@@ -112,6 +115,14 @@ struct DocumentsView: View {
                     ConnectionSwitcher()
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if labelSetup != nil {
+                        Button {
+                            scanningLabel = true
+                        } label: {
+                            Label("Scan a label", systemImage: "qrcode.viewfinder")
+                        }
+                        .accessibilityIdentifier("scanLabel")
+                    }
                     sortMenu
                     Button {
                         showFilter = true
@@ -123,6 +134,18 @@ struct DocumentsView: View {
             }
             .sheet(isPresented: $showFilter) {
                 FilterSheet(filter: $query.filter, names: store.nameLists)
+            }
+            .fullScreenCover(isPresented: $scanningLabel, onDismiss: {
+                if let opening {
+                    self.opening = nil
+                    follow(.document(opening))
+                }
+            }) {
+                ScannerView(mode: .label, labels: labelSetup) { _ in
+                    scanningLabel = false
+                } onCancel: {
+                    scanningLabel = false
+                }
             }
             .task(id: query.filter) {
                 // typing: wait for a pause
@@ -158,6 +181,18 @@ struct DocumentsView: View {
             Label("Order", systemImage: "arrow.up.arrow.down")
         }
         .accessibilityIdentifier("sort")
+    }
+
+    /// While this MatPaper has archive numbers: a label read opens its document here.
+    private var labelSetup: LabelSetup? {
+        guard let me = store.me, me.archiveNumbers?.enabled == true else { return nil }
+        let store = store
+        return LabelSetup(purpose: .find, prefix: me.archiveNumbers?.prefix, text: me.archiveText,
+                          lookup: { try await store.document(archiveNumber: $0) },
+                          open: { id in
+                              opening = id
+                              scanningLabel = false
+                          })
     }
 
     private func follow(_ route: AppRoute?) {
