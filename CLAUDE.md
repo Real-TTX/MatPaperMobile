@@ -179,12 +179,12 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   linked into the UI-test target by project.yml –; skipped on an iPhone, the phone's tours do not
   run on an iPad – they tap the tab bar): across and upright (`XCUIDevice.orientation`), light and dark (`<APP>_APPEARANCE`), and a narrow window
   (`MATPHOTO_NARROW=1` / `MATDO_NARROW=1` / `MATPAPER_NARROW=1`, DEBUG: the horizontal size class compact – XCUITest cannot make Slide Over).
-  XCUIScreen gives a device held across as the upright panel: `upright` turns the picture before it is written. `scripts/ipad-shots.sh <app> <folder>
-  <names…>` makes JPEGs (≤ 1400 px, sips on the Mac) in `docs/images/ipad/` – never one with the address of a server (no settings, no sign-in).
+  XCUIScreen gives a device held across as the upright panel: `upright` turns the picture before it is written. `scripts/ipad-shots.sh <folder>
+  <names…>` makes JPEGs (≤ 1400 px, sips on the Mac) in `../docs/images/ipad/` – never one with the address of a server (no settings, no sign-in).
 - **MatPaper**: `scripts/mac.sh test|screenshots|run|archive`; its own simulator "MatPaper iPhone 18 Pro Max"
   (`SIM_UDID=80F3215E-BAFD-467A-94C4-C607965674FD`), a worktree builds in `MAC_DIR=Development/MatPaperMobile-<name>/ios`. The throwaway test MatPaper: ve-docker-2
   `~/matpaper-mobile-test` (`docker compose`, image `ghcr.io/real-ttx/matpaper:latest`, http://10.10.238.204:14840, invented letters only);
-  `node scripts/matpaper-test-token.mjs http://10.10.238.204:14840 --seed` sets it up (admin@example.com / Start12345, a storage location "Archiv",
+  `node scripts/test-token.mjs http://10.10.238.204:14840 --seed` sets it up (admin@example.com / Start12345, a storage location "Archiv",
   eleven drawn letters – eight filed, three in the inbox (the Quittung's letterhead and web address make MatPaper suggest two new names – once the
   tour made "Bäckerei Sonnenschein GmbH", it is the existing one –; the Abschlagsplan gets the Stadtwerke by itself; a letter missing by its file name is uploaded again, so a changed letter is deleted on the test MatPaper and seeded anew) – and, for an administrator with `tasks`, two import rules ("Scanner Flur" on `/data/scanner`, "Rechnungen Postfach" switched off on an invented server) and the backup "Nachts sichern", each run once) and prints the key of a device sign-in – keep it in the scratchpad, never print or commit it.
   DEBUG hooks (`Shared/Account.swift`, `App/Scanner.swift`): `MATPAPER_SERVER` + `MATPAPER_TOKEN` = the connection `test-matpaper` (`MATPAPER_KEEP=1`

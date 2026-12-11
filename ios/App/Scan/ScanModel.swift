@@ -319,7 +319,11 @@ enum Fingerprint {
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         PageRenderer.context.render(scaled, toBitmap: &bytes, rowBytes: side * 4, bounds: CGRect(x: 0, y: 0, width: side, height: side),
                                     format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
-        return stride(from: 0, to: bytes.count, by: 4).map { UInt8((Int(bytes[$0]) + Int(bytes[$0 + 1]) + Int(bytes[$0 + 2])) / 3) }
+        // spelled out: Xcode 26's type checker gives up on the one-line sum (the CI runner)
+        return stride(from: 0, to: bytes.count, by: 4).map { (i: Int) -> UInt8 in
+            let sum: Int = Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])
+            return UInt8(sum / 3)
+        }
     }
 
     /// The mean difference of two prints (0…1); 1 when one is missing.
