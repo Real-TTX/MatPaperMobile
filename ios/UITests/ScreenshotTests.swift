@@ -301,10 +301,20 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.buttons["block"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.buttons["ignore"].exists, "an upload waits in the staging area: MatPaper cannot ignore it")
             let count = app.staticTexts["reviewPosition"].label
+            // a tap asks (the question says the long press), a long press does it without the question
             app.buttons["block"].tap()
             let blockSure = app.buttons["confirmBlock"].firstMatch
             XCTAssertTrue(blockSure.waitForExistence(timeout: 5))
-            blockSure.tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gedrückt'")).firstMatch.exists, "the question tells of the long press")
+            sleep(1)
+            shot(app, "35b-review-block-question" + suffix)
+            // the question stands at the button of the bar (low on the screen): a tap high above closes it
+            let screen = app.frame
+            XCTAssertGreaterThan(blockSure.frame.midY, screen.midY, "the question is at the button, not at the top of the page")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: blockSure.frame.midY > screen.midY ? 0.12 : 0.6)).tap()
+            XCTAssertFalse(blockSure.waitForExistence(timeout: 2), "the question is closed")
+            app.buttons["block"].press(forDuration: 1.2)
+            XCTAssertFalse(blockSure.exists, "a long press asks nothing")
             let notice = app.descendants(matching: .any).matching(identifier: "reviewNotice").firstMatch
             if !notice.waitForExistence(timeout: 15) { shot(app, "22-failed") }
             XCTAssertTrue(notice.exists, "the line after a decision")
@@ -366,6 +376,28 @@ final class ScreenshotTests: XCTestCase {
         for (appearance, suffix) in [("light", ""), ("dark", "-dark")] {
             let app = launch(appearance: appearance)
             XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "document").firstMatch.waitForExistence(timeout: 20))
+            // Dokumente: the scan symbol at the top right asks what – Dokument or Barcode
+            app.buttons["scanMenu"].tap()
+            XCTAssertTrue(app.buttons["scanDocument"].waitForExistence(timeout: 5), "the menu offers the document")
+            XCTAssertTrue(app.buttons["scanLabel"].exists, "and the barcode (archive numbers are on)")
+            sleep(1)
+            shot(app, "32a-scan-menu" + suffix)
+            app.buttons["scanLabel"].tap()
+            let fromMenu = app.descendants(matching: .any).matching(identifier: "labelDocument").firstMatch
+            XCTAssertTrue(fromMenu.waitForExistence(timeout: 15), "the barcode scanner finds the label's document")
+            app.buttons["scannerClose"].tap()
+            XCTAssertTrue(app.buttons["scanMenu"].waitForExistence(timeout: 5))
+            sleep(1)
+            app.buttons["scanMenu"].tap()
+            if !app.buttons["scanDocument"].waitForExistence(timeout: 5) { shot(app, "32a-menu-failed" + suffix) }
+            app.buttons["scanDocument"].tap()
+            XCTAssertTrue(app.buttons["shutter"].waitForExistence(timeout: 10), "Dokument opens the document camera")
+            app.buttons["scannerClose"].tap()
+            // the simulated camera may have taken a page already: closing asks to discard it
+            let discardPages = app.buttons.matching(NSPredicate(format: "label CONTAINS 'verwerfen'")).firstMatch
+            if discardPages.waitForExistence(timeout: 2) { discardPages.tap() }
+            XCTAssertFalse(app.buttons["shutter"].waitForExistence(timeout: 3), "the camera closed")
+
             tab(app, "Scannen")
             let label = app.buttons["scanLabel"]
             XCTAssertTrue(label.waitForExistence(timeout: 10), "the page Scannen offers the label (archive numbers are on)")

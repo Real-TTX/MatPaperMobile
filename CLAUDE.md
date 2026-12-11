@@ -87,7 +87,10 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   waiting opens `InboxReviewView` (also "Einzeln durchgehen" at the top right of the inbox): `DocumentView(flow: InboxFlow)` – the first page larger
   (470 pt; 420 outside the review; the rows' thumbnails 56 × 76), "2 von 7" and up/down in the bar at the top, the tab bar hidden, the decisions in the
   bar at the bottom: Löschen und sperren (or Löschen), Ignorieren, Bearbeiten (the confirm editor), **Übernehmen** at once (into the location it is meant
-  for). Ignorieren only where MatPaper allows it: `PaperDocument.isStaged` (MatPaper 1.0.207, 10.12.2026: a file still in the staging area – an upload, a scan, an import – is confirmed or deleted, never ignored; nil from an older MatPaper = offered as before, its 409 shown) → `mayBeIgnored`, also for the swipe. Every decision shows the next document (the one that moved up into its place; `PaperStore.take` keeps a document changed in the inbox at its
+  for). **Delete and block / Delete** (`HoldButton`, user 11.12.2026 "mit einem Longpress … dass beides geht"): a tap asks – at the button
+  (`askingHere`, iOS 26's popover beside its source; the question says the long press) –, a long press (0.6 s, a warning haptic) does it at once;
+  gestures, not a `Button` (in a toolbar iOS makes a bar button item and drops an added gesture); VoiceOver: the action asks, "Sofort löschen und
+  sperren" is an action of its own. Ignorieren only where MatPaper allows it: `PaperDocument.isStaged` (MatPaper 1.0.207, 10.12.2026: a file still in the staging area – an upload, a scan, an import – is confirmed or deleted, never ignored; nil from an older MatPaper = offered as before, its 409 shown) → `mayBeIgnored`, also for the swipe. Every decision shows the next document (the one that moved up into its place; `PaperStore.take` keeps a document changed in the inbox at its
   place) with a line for 4 s – ignoring and deleting into the bin can be undone (back at its place: `moveInInbox`); the last one leads to "Alles
   erledigt". A haptic per decision.
   **MatPaper's suggestions** (`GET documents/{id}/suggestions`; user 11.12.2026: a tapped one must show it was chosen) are a section of their own
@@ -125,7 +128,8 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   `PaperStore.document(archiveNumber:)`: `q=<n>&review=any`, only the exact number, offline the kept ones –, Öffnen / Nochmal scannen; the one
   turned down is not offered again while it stays in the picture; a code that is no label is said, not looked up). `ScannerView(mode:labels:)` with a
   `LabelSetup` (purpose `find` or `pick(documentID:)`): the switch Dokument | Etikett at the bottom (not for `pick`), the codes framed (`CodeBox`,
-  green = a label). Opened from Scannen, the bar of Dokumente (`scanLabel`) and the editor's archive number (`scanArchiveLabel`: `pick` – a number
+  green = a label). Opened from Scannen, the scan menu at the top right of Dokumente (`scanMenu`, user 11.12.2026 "ein Dropdown … Document / Barcode": Dokument =
+  `route(.scan)`, the camera of the tab Scannen; Barcode = `scanLabel`, only with archive numbers; the label mode is called "Barcode" in German) and the editor's archive number (`scanArchiveLabel`: `pick` – a number
   another document has is not offered); "Öffnen" with pages taken asks to discard them first; the route follows when the cover is gone (`onDismiss`).
   Only a MatPaper with `archiveNumbers.enabled` (a NAS library has none). DEBUG: the simulated camera in label mode holds a letter with the label
   `MATPAPER_FAKE_LABEL` (default `ASN00003`, a QR made by Core Image). Tests `LabelReaderTests`, tour `test7Labels` (32–32e, light and dark). `UploadSheet`: the pages as tiles – a tap opens `PageEditorView` (the four corners dragged on the

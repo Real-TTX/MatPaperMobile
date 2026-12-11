@@ -115,14 +115,26 @@ struct DocumentsView: View {
                     ConnectionSwitcher()
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if labelSetup != nil {
+                    // the scan symbol: what to scan (user 11.12.2026 "ein Dropdown oben rechts beim Scan Symbol … Document / Barcode")
+                    Menu {
                         Button {
-                            scanningLabel = true
+                            model.route(.scan)
                         } label: {
-                            Label("Scan a label", systemImage: "qrcode.viewfinder")
+                            Label("Document", systemImage: "doc.viewfinder")
                         }
-                        .accessibilityIdentifier("scanLabel")
+                        .accessibilityIdentifier("scanDocument")
+                        if labelSetup != nil {
+                            Button {
+                                scanningLabel = true
+                            } label: {
+                                Label("Barcode", systemImage: "qrcode.viewfinder")
+                            }
+                            .accessibilityIdentifier("scanLabel")
+                        }
+                    } label: {
+                        Label("Scan", systemImage: "viewfinder")
                     }
+                    .accessibilityIdentifier("scanMenu")
                     sortMenu
                     Button {
                         showFilter = true

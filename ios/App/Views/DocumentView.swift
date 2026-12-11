@@ -25,6 +25,8 @@ struct DocumentView: View {
     @State private var editing: FilingEditor.Mode?
     @State private var sharing: [Any]?
     @State private var asking: Question?
+    /// A question of a delete button: shown at that button (user 11.12.2026: the question came at the top of the page).
+    @State private var askingHere: Question?
     @State private var error: String?
     @State private var busy = false
 
@@ -216,35 +218,48 @@ struct DocumentView: View {
                     .presentationDetents([.medium, .large])
             }
         }
-        .confirmationDialog(questionTitle, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible) {
-            switch asking {
-            case .delete:
-                Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false); finish(.deleted(document, blocked: false)) } }
-                if me?.canBlock == true {
-                    Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) } }
-                }
-            case .block:
-                Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) } }
-                    .accessibilityIdentifier("confirmBlock")
-            case .analyze:
-                Button("Fill the empty fields") { run { document = try await store.analyze(document, overwrite: false) } }
-                Button("Read everything anew") { run { document = try await store.analyze(document, overwrite: true) } }
-            case nil:
-                EmptyView()
-            }
+        .confirmationDialog(questionTitle(asking), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                            titleVisibility: .visible) {
+            questionActions(asking)
         } message: {
-            switch asking {
-            case .delete:
-                Text(me?.canBlock == true
-                     ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
-                     : String(localized: "It goes into MatPaper's bin."))
-            case .block:
-                Text("It goes into MatPaper's bin, and an import or upload of the same file is left out from now on.")
-            case .analyze:
-                Text("MatPaper reads the type, correspondent, date and invoice number again from the text or the e-invoice data.")
-            case nil:
-                EmptyView()
+            questionMessage(asking)
+        }
+    }
+
+    /// The buttons of a question (the page's, or the one at the button that asked it – iOS 26 shows it beside its source).
+    @ViewBuilder
+    private func questionActions(_ question: Question?) -> some View {
+        switch question {
+        case .delete:
+            Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false); finish(.deleted(document, blocked: false)) } }
+            if me?.canBlock == true {
+                Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) } }
             }
+        case .block:
+            Button("Delete and block", role: .destructive) { deleteAndBlockNow() }
+                .accessibilityIdentifier("confirmBlock")
+        case .analyze:
+            Button("Fill the empty fields") { run { document = try await store.analyze(document, overwrite: false) } }
+            Button("Read everything anew") { run { document = try await store.analyze(document, overwrite: true) } }
+        case nil:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func questionMessage(_ question: Question?) -> some View {
+        switch question {
+        case .delete:
+            Text(me?.canBlock == true
+                 ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
+                 : String(localized: "It goes into MatPaper's bin."))
+        case .block:
+            Text("It goes into MatPaper's bin, and an import or upload of the same file is left out from now on.") + Text(verbatim: "\n\n")
+                + Text("Hold the button to do it without this question.")
+        case .analyze:
+            Text("MatPaper reads the type, correspondent, date and invoice number again from the text or the e-invoice data.")
+        case nil:
+            EmptyView()
         }
     }
 
@@ -271,6 +286,21 @@ struct DocumentView: View {
     /// The page closes: pushed it goes back, in the split view of the iPad the list's choice is cleared.
     private func close() {
         if let closeDocument { closeDocument() } else { dismiss() }
+    }
+
+    private var askedHere: AskedHere {
+        AskedHere(question: $askingHere, title: questionTitle(askingHere), actions: AnyView(questionActions(askingHere)),
+                  message: AnyView(questionMessage(askingHere)))
+    }
+
+    /// "Delete and block" without the question (the long press of its button, or its question answered).
+    private func deleteAndBlockNow() {
+        run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) }
+    }
+
+    /// Into MatPaper's bin without the question (the long press of "Delete"; the review offers to undo it).
+    private func moveToBinNow() {
+        run { try await store.delete(document, block: false); finish(.deleted(document, blocked: false)) }
     }
 
     /// A decision is made: in the review the next document comes, else the page closes.
@@ -324,20 +354,21 @@ struct DocumentView: View {
     /// The decisions of the review, in reach of the thumb: delete and block · ignore · edit · confirm.
     @ViewBuilder
     private func reviewBar(_ flow: InboxFlow) -> some View {
+        // a tap asks, a long press does it at once
         if canDelete && me?.canBlock == true {
-            Button {
-                asking = .block
-            } label: {
+            HoldButton(holdName: "Delete and block now", tap: { askingHere = .block }, hold: deleteAndBlockNow) {
                 Label("Delete and block", systemImage: "hand.raised.slash")
             }
+            .labelStyle(.iconOnly)
             .accessibilityIdentifier("block")
+            .modifier(askedHere)
         } else if canDelete {
-            Button {
-                asking = .delete
-            } label: {
+            HoldButton(holdName: "Move to the bin now", tap: { askingHere = .delete }, hold: moveToBinNow) {
                 Label("Delete", systemImage: "trash")
             }
+            .labelStyle(.iconOnly)
             .accessibilityIdentifier("delete")
+            .modifier(askedHere)
         }
         if canFile && me?.hasInbox == true && document.mayBeIgnored {
             Button {
@@ -416,12 +447,11 @@ struct DocumentView: View {
                     }
                 }
                 if canDelete && me?.canBlock == true {
-                    Button(role: .destructive) {
-                        asking = .block
-                    } label: {
+                    HoldButton(role: .destructive, holdName: "Delete and block now", tap: { askingHere = .block }, hold: deleteAndBlockNow) {
                         Label("Delete and block", systemImage: "hand.raised.slash")
                     }
                     .accessibilityIdentifier("block")
+                    .modifier(askedHere)
                 }
             }
         } header: {
@@ -625,8 +655,8 @@ struct DocumentView: View {
         .accessibilityIdentifier("more")
     }
 
-    private var questionTitle: String {
-        switch asking {
+    private func questionTitle(_ question: Question?) -> String {
+        switch question {
         case .delete: return String(localized: "Delete “\(document.title)”?")
         case .block: return String(localized: "Delete and block “\(document.title)”?")
         case .analyze: return String(localized: "Analyse again?")
@@ -818,5 +848,22 @@ extension EnvironmentValues {
     var closeDocument: (() -> Void)? {
         get { self[CloseDocumentKey.self] }
         set { self[CloseDocumentKey.self] = newValue }
+    }
+}
+
+/// The question of a delete button at that button.
+private struct AskedHere: ViewModifier {
+    @Binding var question: DocumentView.Question?
+    let title: String
+    let actions: AnyView
+    let message: AnyView
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(title, isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+                                   titleVisibility: .visible) {
+            actions
+        } message: {
+            message
+        }
     }
 }
