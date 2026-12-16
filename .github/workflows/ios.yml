@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-26
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","mac-mini"]') }}
     timeout-minutes: 40
     defaults:
       run:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: XcodeGen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen  # the Mac mini has it in ~/bin, no Homebrew
       - name: MatPaper (simulator)
         run: bash scripts/build.sh test
       - uses: actions/upload-artifact@v4
