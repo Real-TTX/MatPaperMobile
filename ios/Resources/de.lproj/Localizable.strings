@@ -22,6 +22,7 @@
 "Amount, highest first" = "Betrag, höchster zuerst";
 "Amount, lowest first" = "Betrag, niedrigster zuerst";
 "Archive number" = "Archivnummer";
+"Number range" = "Nummernkreis";
 "Not available" = "Nicht verfügbar";
 "Remove filter %@" = "Filter %@ entfernen";
 "from %@" = "ab %@";

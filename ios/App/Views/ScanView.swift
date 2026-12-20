@@ -183,7 +183,7 @@ struct ScanView: View {
     /// The label scanner of the MatPaper shown, while it has archive numbers (a library on a NAS has none).
     private var labelSetup: LabelSetup? {
         guard let store = model.current, let me = store.me, me.archiveNumbers?.enabled == true else { return nil }
-        return LabelSetup(purpose: .find, prefix: me.archiveNumbers?.prefix, text: me.archiveText,
+        return LabelSetup(purpose: .find, ranges: me.numberRanges, text: me.archiveText,
                           lookup: { try await store.document(archiveNumber: $0) },
                           open: { id in
                               opening = id

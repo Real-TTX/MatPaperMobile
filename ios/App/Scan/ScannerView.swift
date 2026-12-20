@@ -5,11 +5,11 @@ import SwiftUI
 /// What the label mode of the scanner needs: what it is for, how a number is written and looked up, where a document opens.
 struct LabelSetup {
     let purpose: LabelPurpose
-    /// The letters of this MatPaper's labels (`/me` archiveNumbers.prefix).
-    let prefix: String?
+    /// The number ranges of this MatPaper (`/me` archiveNumbers): the letters of its labels.
+    let ranges: [NumberRange]
     /// A number as a label says it (`ASN 00017`).
-    let text: (Int64) -> String
-    let lookup: (Int64) async throws -> PaperDocument?
+    let text: (ArchiveNumber) -> String
+    let lookup: (ArchiveNumber) async throws -> PaperDocument?
     /// "Öffnen" of a document found (purpose `find`).
     var open: (Int64) -> Void = { _ in }
 
@@ -41,7 +41,7 @@ struct ScannerView: View {
         self.onCancel = onCancel
         self.labels = labels
         _camera = State(initialValue: ScanCamera(pages: pages, mode: labels == nil ? .document : (labels!.isPick ? .label : mode)))
-        _reader = State(initialValue: labels.map { LabelReader(prefix: $0.prefix, lookup: $0.lookup) })
+        _reader = State(initialValue: labels.map { LabelReader(ranges: $0.ranges, lookup: $0.lookup) })
     }
 
     private var labelMode: Bool { camera.mode == .label }
@@ -56,7 +56,7 @@ struct ScannerView: View {
                     preview
                     if labelMode {
                         ForEach(Array(camera.codes.enumerated()), id: \.offset) { _, code in
-                            CodeBox(box: code.box, frame: camera.frameSize, isLabel: ArchiveLabel.number(in: code.payload, prefix: labels?.prefix) != nil)
+                            CodeBox(box: code.box, frame: camera.frameSize, isLabel: ArchiveLabel.number(in: code.payload, ranges: labels?.ranges ?? []) != nil)
                         }
                     } else if let quad = camera.quad {
                         QuadShape(quad: quad, frame: camera.frameSize)
@@ -127,7 +127,7 @@ struct ScannerView: View {
         }
     }
 
-    private func pick(_ number: Int64) {
+    private func pick(_ number: ArchiveNumber) {
         if case .pick(_, let onPick) = labels?.purpose { onPick(number) }
     }
 

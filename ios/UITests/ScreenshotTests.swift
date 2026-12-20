@@ -448,6 +448,9 @@ final class ScreenshotTests: XCTestCase {
             let scanNumber = app.buttons["scanArchiveLabel"]
             if !scanNumber.waitForExistence(timeout: 5) { app.swipeUp() }
             XCTAssertTrue(scanNumber.waitForExistence(timeout: 5), "the editor reads the label")
+            // a MatPaper with several number ranges (System → Archive numbers): the range is chosen beside the number
+            let range = app.descendants(matching: .any).matching(identifier: "numberRange").firstMatch
+            if range.exists { shot(app, "32f-number-range" + suffix) }
             scanNumber.tap()
             let taken = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gehört schon'")).firstMatch
             XCTAssertTrue(taken.waitForExistence(timeout: 15), "a number of another document is not offered")

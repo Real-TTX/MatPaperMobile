@@ -5,26 +5,19 @@ import UIKit
 import Vision
 
 /// The number of a label of a paper original – MatPaper's `BarcodeOptions.ParseAsnLoosely` (the code scanned to FIND a document): `ASN00017`,
-/// `asn 17`, `ASN-17` with the letters of this MatPaper, else a bare number (`17`, `00017`), else a label with the default letters `ASN`.
+/// `re 17`, `RE-17` with the letters of a number range of this MatPaper, else a bare number (`17`, `00017`), else a label with the default letters
+/// `ASN` – the last two are meant in any range.
 enum ArchiveLabel {
-    static func number(in code: String, prefix: String?) -> Int64? {
+    static func number(in code: String, ranges: [NumberRange]) -> ArchiveNumber? {
         let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        let letters = (prefix?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? "ASN"
-        if let number = match(text, letters: letters) { return number }
-        // a bare number, or the default letters after the letters were changed
-        return match(text, letters: "ASN", optional: true)
-    }
-
-    private static func match(_ text: String, letters: String, optional: Bool = false) -> Int64? {
-        let escaped = NSRegularExpression.escapedPattern(for: letters)
-        let pattern = optional ? "^(?:\(escaped)[\\s\\-_:]*)?(\\d{1,12})$" : "^\(escaped)[\\s\\-_:]*(\\d{1,12})$"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let found = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(found.range(at: 1), in: text), let number = Int64(text[range]), number > 0 else {
-            return nil
+        if let label = ArchiveNumber.label(text), let prefix = label.prefix {
+            if let range = ranges.first(where: { $0.isCalled(prefix) }) { return ArchiveNumber(range.prefix, label.number) }
+            // the default letters after the letters were changed
+            return NumberRange.standard.isCalled(prefix) ? ArchiveNumber(nil, label.number) : nil
         }
-        return number
+        guard text.count <= 12, text.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int64(text), number > 0 else { return nil }
+        return ArchiveNumber(nil, number)
     }
 }
 
@@ -69,7 +62,7 @@ enum LabelDetector {
 enum LabelPurpose {
     case find
     /// The number for the document `documentID` (its editor): one another document has is not offered.
-    case pick(documentID: Int64, onPick: (Int64) -> Void)
+    case pick(documentID: Int64, onPick: (ArchiveNumber) -> Void)
 }
 
 /// The label scanner's state, as MatPaper's web scanner: a label read is shown with what it found and WAITS – "Öffnen"/"Übernehmen" goes on,
@@ -80,17 +73,17 @@ final class LabelReader {
     enum Result: Equatable {
         /// A code that is no archive number.
         case other(String)
-        case looking(Int64)
-        case found(Int64, PaperDocument)
-        case missing(Int64)
-        case failed(Int64, String)
+        case looking(ArchiveNumber)
+        case found(ArchiveNumber, PaperDocument)
+        case missing(ArchiveNumber)
+        case failed(ArchiveNumber, String)
 
         var isOther: Bool {
             if case .other = self { return true }
             return false
         }
 
-        var number: Int64? {
+        var number: ArchiveNumber? {
             switch self {
             case .other: return nil
             case .looking(let number), .found(let number, _), .missing(let number), .failed(let number, _): return number
@@ -102,13 +95,13 @@ final class LabelReader {
     /// The codes in the picture now (outlined).
     private(set) var codes: [FoundCode] = []
     @ObservationIgnored private var refused: Set<String> = []
-    @ObservationIgnored private var lookup: (Int64) async throws -> PaperDocument?
-    @ObservationIgnored private var prefix: String?
+    @ObservationIgnored private var lookup: (ArchiveNumber) async throws -> PaperDocument?
+    @ObservationIgnored private var ranges: [NumberRange]
     @ObservationIgnored private var lastOther = Date.distantPast
     @ObservationIgnored private var payloadShown: String?
 
-    init(prefix: String?, lookup: @escaping (Int64) async throws -> PaperDocument?) {
-        self.prefix = prefix
+    init(ranges: [NumberRange], lookup: @escaping (ArchiveNumber) async throws -> PaperDocument?) {
+        self.ranges = ranges
         self.lookup = lookup
     }
 
@@ -124,8 +117,8 @@ final class LabelReader {
         }
         guard result == nil || isOtherOnly else { return }
         let fresh = found.filter { !refused.contains($0.payload) }
-        if let label = fresh.first(where: { ArchiveLabel.number(in: $0.payload, prefix: prefix) != nil }),
-           let number = ArchiveLabel.number(in: label.payload, prefix: prefix) {
+        if let label = fresh.first(where: { ArchiveLabel.number(in: $0.payload, ranges: ranges) != nil }),
+           let number = ArchiveLabel.number(in: label.payload, ranges: ranges) {
             payloadShown = label.payload
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             result = .looking(number)
@@ -139,11 +132,12 @@ final class LabelReader {
 
     private var isOtherOnly: Bool { result?.isOther ?? false }
 
-    private func look(_ number: Int64) async {
+    private func look(_ number: ArchiveNumber) async {
         do {
             let document = try await lookup(number)
             guard result == .looking(number) else { return }
-            result = document.map { .found(number, $0) } ?? .missing(number)
+            // a bare number: the letters are those of the document found
+            result = document.map { .found(number.prefix == nil ? $0.archiveNumber ?? number : number, $0) } ?? .missing(number)
         } catch {
             guard result == .looking(number) else { return }
             result = .failed(number, error.localizedDescription)
@@ -167,15 +161,22 @@ final class LabelReader {
 
 extension PaperStore {
     /// The document with this archive number – asked of MatPaper (a number in `q` is looked up as an archive number; only the one with exactly
-    /// that number counts, in the inbox too), offline among the documents this iPhone keeps.
-    func document(archiveNumber number: Int64) async throws -> PaperDocument? {
-        let kept = { (self.recent + self.inbox).first { $0.archiveSerialNumber == number } }
+    /// that number counts, in the inbox too), offline among the documents this iPhone keeps. A bare number that stands in several number ranges is
+    /// the one of the first range that has it.
+    func document(archiveNumber number: ArchiveNumber) async throws -> PaperDocument? {
+        let ranges = me?.numberRanges ?? []
+        func pick(_ documents: [PaperDocument]) -> PaperDocument? {
+            let found = documents.filter { number.matches($0.archiveNumber) }
+            return ranges.lazy.compactMap { range in found.first { $0.archiveNumberPrefix.map(range.isCalled) == true } }.first ?? found.first
+        }
+        let kept = { pick(self.recent + self.inbox) }
         guard let api else { return kept() }
         do {
             var filter = DocumentFilter()
-            filter.text = String(number)
+            // an older MatPaper finds only its own letters; the bare number finds the paper everywhere
+            filter.text = me?.has(.numberRanges) == true ? [number.prefix, String(number.number)].compactMap { $0 }.joined(separator: " ") : String(number.number)
             let page = try await api.documents(filter, review: "any", pageSize: 50)
-            return page.items.first { $0.archiveSerialNumber == number }
+            return pick(page.items)
         } catch let error as URLError {
             if let document = kept() { return document }
             throw error

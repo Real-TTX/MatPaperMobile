@@ -12,8 +12,11 @@ struct FilingDraft: Equatable {
     var project: [NameChoice]
     var tags: [NameChoice]
     var archiveNumber: String
+    /// The letters of the number range; nil while this MatPaper knows no ranges (then it decides).
+    var numberRange: String?
 
-    init(_ document: PaperDocument) {
+    /// `ranges`: the number ranges of this MatPaper (empty for an older one); a document without a number starts in the first.
+    init(_ document: PaperDocument, ranges: [NumberRange] = []) {
         title = document.title
         let day = document.date.flatMap(PaperDate.day)
         hasDate = day != nil
@@ -23,6 +26,8 @@ struct FilingDraft: Equatable {
         project = document.project.map { [.existing($0)] } ?? []
         tags = document.tagList.map(NameChoice.existing)
         archiveNumber = document.archiveSerialNumber.map(String.init) ?? ""
+        let letters = document.archiveNumberPrefix
+        numberRange = ranges.first { range in letters.map(range.isCalled) == true }?.prefix ?? letters ?? ranges.first?.prefix
     }
 
     /// The archive number typed: nil for none, `.invalid` for something that is no whole number from 1.
@@ -86,8 +91,9 @@ struct FilingDraft: Equatable {
         if !add.isEmpty { change.set("addTags", .array(add)) }
         if !remove.isEmpty { change.set("removeTags", .array(remove)) }
 
-        if case .some(let number) = parsedNumber, number != document.archiveSerialNumber {
-            change.set("archiveSerialNumber", number.map(JSONValue.int) ?? .null)
+        if case .some(let number) = parsedNumber {
+            let wanted = number.map { ArchiveNumber(numberRange, $0) }
+            if wanted != document.archiveNumber { change.set(wanted) }
         }
 
         if createNames {
@@ -123,11 +129,17 @@ struct FilingEditor: View {
         self.store = store
         self.mode = mode
         self.onDone = onDone
-        _draft = State(initialValue: FilingDraft(document))
+        _draft = State(initialValue: FilingDraft(document, ranges: Self.ranges(of: store)))
         _location = State(initialValue: document.storageLocation?.id ?? store.storageLocations.first { $0.isDefault == true }?.id)
     }
 
     private var me: PaperMe? { store.me }
+
+    /// The number ranges a number can be given in; an older MatPaper has none to choose from.
+    private static func ranges(of store: PaperStore) -> [NumberRange] {
+        guard let me = store.me, me.has(.numberRanges) else { return [] }
+        return me.numberRanges
+    }
 
     var body: some View {
         NavigationStack {
@@ -153,8 +165,17 @@ struct FilingEditor: View {
 
                 if me?.archiveNumbers?.enabled == true || document.archiveSerialNumber != nil {
                     Section {
+                        let ranges = Self.ranges(of: store)
+                        if ranges.count > 1 {
+                            Picker("Number range", selection: $draft.numberRange) {
+                                ForEach(ranges) { range in
+                                    Text(verbatim: range.title).tag(Optional(range.prefix))
+                                }
+                            }
+                            .accessibilityIdentifier("numberRange")
+                        }
                         HStack {
-                            TextField(me?.archiveNumbers?.format ?? "ASN", text: $draft.archiveNumber)
+                            TextField(numberFormat, text: $draft.archiveNumber)
                                 .keyboardType(.numberPad)
                                 .accessibilityIdentifier("archiveNumber")
                             if me?.archiveNumbers?.enabled == true {
@@ -168,7 +189,7 @@ struct FilingEditor: View {
                                 .accessibilityIdentifier("scanArchiveLabel")
                                 Button("Next free") {
                                     Task {
-                                        if let next = try? await store.api?.nextArchiveNumber() {
+                                        if let next = try? await store.api?.nextArchiveNumber(prefix: draft.numberRange) {
                                             draft.archiveNumber = String(next.number)
                                         }
                                     }
@@ -207,11 +228,15 @@ struct FilingEditor: View {
             .fullScreenCover(isPresented: $scanningLabel) {
                 if let me {
                     let store = store
+                    let chosen = draft.numberRange
+                    // a label without letters is meant in the range chosen
+                    let inRange = { (number: ArchiveNumber) in ArchiveNumber(number.prefix ?? chosen, number.number) }
                     ScannerView(labels: LabelSetup(purpose: .pick(documentID: document.id) { number in
-                        draft.archiveNumber = String(number)
+                        draft.archiveNumber = String(number.number)
+                        if let prefix = inRange(number).prefix, me.has(.numberRanges) { draft.numberRange = prefix }
                         scanningLabel = false
-                    }, prefix: me.archiveNumbers?.prefix, text: me.archiveText,
-                    lookup: { try await store.document(archiveNumber: $0) })) { _ in
+                    }, ranges: me.numberRanges, text: { me.archiveText(inRange($0)) },
+                    lookup: { try await store.document(archiveNumber: inRange($0)) })) { _ in
                         scanningLabel = false
                     } onCancel: {
                         scanningLabel = false
@@ -235,6 +260,14 @@ struct FilingEditor: View {
             }
             .interactiveDismissDisabled(saving)
         }
+    }
+
+    /// How a number of the range chosen looks on its label: `RE 00000`.
+    private var numberFormat: String {
+        guard let letters = draft.numberRange, let range = me?.numberRanges.first(where: { $0.isCalled(letters) }) else {
+            return me?.archiveNumbers?.format ?? NumberRange.defaultPrefix
+        }
+        return range.text(0)
     }
 
     private func nameLink(_ title: String, entries: [NameEntry], selection: Binding<[NameChoice]>, multiple: Bool, allowNew: Bool) -> some View {

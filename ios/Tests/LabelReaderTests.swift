@@ -6,20 +6,40 @@ import XCTest
 @MainActor
 final class LabelReaderTests: XCTestCase {
     func testTheNumberOfALabelIsReadAsMatPaperReadsIt() {
-        XCTAssertEqual(ArchiveLabel.number(in: "ASN00017", prefix: "ASN"), 17)
-        XCTAssertEqual(ArchiveLabel.number(in: "asn 17", prefix: "ASN"), 17)
-        XCTAssertEqual(ArchiveLabel.number(in: "ASN-17", prefix: "ASN"), 17)
-        XCTAssertEqual(ArchiveLabel.number(in: " ASN:00117 ", prefix: "ASN"), 117)
+        XCTAssertEqual(ArchiveLabel.number(in: "ASN00017", ranges: [NumberRange(prefix: "ASN")]), ArchiveNumber("ASN", 17))
+        XCTAssertEqual(ArchiveLabel.number(in: "asn 17", ranges: [NumberRange(prefix: "ASN")]), ArchiveNumber("ASN", 17))
+        XCTAssertEqual(ArchiveLabel.number(in: "ASN-17", ranges: [NumberRange(prefix: "ASN")]), ArchiveNumber("ASN", 17))
+        XCTAssertEqual(ArchiveLabel.number(in: " ASN:00117 ", ranges: [NumberRange(prefix: "ASN")]), ArchiveNumber("ASN", 117))
         // a bare number, the default letters after the letters were changed
-        XCTAssertEqual(ArchiveLabel.number(in: "00017", prefix: "ARCH"), 17)
-        XCTAssertEqual(ArchiveLabel.number(in: "ARCH 5", prefix: "ARCH"), 5)
-        XCTAssertEqual(ArchiveLabel.number(in: "ASN00005", prefix: "ARCH"), 5)
-        XCTAssertEqual(ArchiveLabel.number(in: "ASN 1", prefix: nil), 1)
+        XCTAssertEqual(ArchiveLabel.number(in: "00017", ranges: [NumberRange(prefix: "ARCH")]), ArchiveNumber(nil, 17))
+        XCTAssertEqual(ArchiveLabel.number(in: "ARCH 5", ranges: [NumberRange(prefix: "ARCH")]), ArchiveNumber("ARCH", 5))
+        XCTAssertEqual(ArchiveLabel.number(in: "ASN00005", ranges: [NumberRange(prefix: "ARCH")]), ArchiveNumber(nil, 5))
+        XCTAssertEqual(ArchiveLabel.number(in: "ASN 1", ranges: []), ArchiveNumber(nil, 1))
         // no number
-        XCTAssertNil(ArchiveLabel.number(in: "PATCHT", prefix: "ASN"))
-        XCTAssertNil(ArchiveLabel.number(in: "https://example.com/17", prefix: "ASN"))
-        XCTAssertNil(ArchiveLabel.number(in: "ASN 0", prefix: "ASN"))
-        XCTAssertNil(ArchiveLabel.number(in: "", prefix: "ASN"))
+        XCTAssertNil(ArchiveLabel.number(in: "PATCHT", ranges: [NumberRange(prefix: "ASN")]))
+        XCTAssertNil(ArchiveLabel.number(in: "https://example.com/17", ranges: [NumberRange(prefix: "ASN")]))
+        XCTAssertNil(ArchiveLabel.number(in: "ASN 0", ranges: [NumberRange(prefix: "ASN")]))
+        XCTAssertNil(ArchiveLabel.number(in: "", ranges: [NumberRange(prefix: "ASN")]))
+    }
+
+    func testALabelSaysItsNumberRange() {
+        let ranges = [NumberRange(prefix: "ASN"), NumberRange(prefix: "RE", name: "Rechnungen", digits: 4)]
+        XCTAssertEqual(ArchiveLabel.number(in: "re0017", ranges: ranges), ArchiveNumber("RE", 17))
+        XCTAssertEqual(ArchiveLabel.number(in: "ASN00017", ranges: ranges), ArchiveNumber("ASN", 17))
+        XCTAssertEqual(ArchiveLabel.number(in: "17", ranges: ranges), ArchiveNumber(nil, 17))
+        XCTAssertNil(ArchiveLabel.number(in: "KV17", ranges: ranges), "letters no range has")
+        XCTAssertEqual(ArchiveNumber("RE", 17).text(in: ranges), "RE 0017")
+        XCTAssertEqual(ArchiveNumber(nil, 17).text(in: ranges), "ASN 00017")
+        XCTAssertTrue(ArchiveNumber("re", 17).matches(ArchiveNumber("RE", 17)))
+        XCTAssertFalse(ArchiveNumber("ASN", 17).matches(ArchiveNumber("RE", 17)))
+        XCTAssertTrue(ArchiveNumber(nil, 17).matches(ArchiveNumber("RE", 17)))
+    }
+
+    func testABareNumberShowsTheRangeOfTheDocumentFound() async throws {
+        let invoice = PaperDocument(id: 4, title: "Rechnung", review: "reviewed", archiveSerialNumber: 17, archiveNumberPrefix: "RE")
+        let reader = LabelReader(ranges: [NumberRange(prefix: "ASN"), NumberRange(prefix: "RE")]) { _ in invoice }
+        reader.observe([FoundCode(payload: "00017", box: .zero)])
+        try await settle { reader.result == .found(ArchiveNumber("RE", 17), invoice) }
     }
 
     func testVisionFindsTheQRCodeOfALabel() throws {
@@ -37,39 +57,39 @@ final class LabelReaderTests: XCTestCase {
     func testALabelIsLookedUpShownAndWaitsUntilItIsTurnedDown() async throws {
         let document = PaperDocument(id: 9, title: "Stromabrechnung", date: "2026-01-02", added: "2026-12-01T10:00:00.000Z", review: "reviewed",
                                      archiveSerialNumber: 3)
-        var asked: [Int64] = []
-        let reader = LabelReader(prefix: "ASN") { number in
+        var asked: [ArchiveNumber] = []
+        let reader = LabelReader(ranges: [NumberRange(prefix: "ASN")]) { number in
             asked.append(number)
-            return number == 3 ? document : nil
+            return number.number == 3 ? document : nil
         }
         let label = FoundCode(payload: "ASN00003", box: CGRect(x: 0.6, y: 0.1, width: 0.2, height: 0.15))
         reader.observe([label])
-        XCTAssertEqual(reader.result, .looking(3))
-        try await settle { reader.result == .found(3, document) }
+        XCTAssertEqual(reader.result, .looking(ArchiveNumber("ASN", 3)))
+        try await settle { reader.result == .found(ArchiveNumber("ASN", 3), document) }
 
         // it waits: the same label, another one – nothing changes until "Nochmal scannen"
         reader.observe([label, FoundCode(payload: "ASN00004", box: .zero)])
-        XCTAssertEqual(reader.result, .found(3, document))
-        XCTAssertEqual(asked, [3])
+        XCTAssertEqual(reader.result, .found(ArchiveNumber("ASN", 3), document))
+        XCTAssertEqual(asked, [ArchiveNumber("ASN", 3)])
 
         // turned down: the label still in the picture is not offered again, the other one is
         reader.again()
         reader.observe([label])
         XCTAssertNil(reader.result)
         reader.observe([label, FoundCode(payload: "ASN00004", box: .zero)])
-        XCTAssertEqual(reader.result, .looking(4))
-        try await settle { reader.result == .missing(4) }
+        XCTAssertEqual(reader.result, .looking(ArchiveNumber("ASN", 4)))
+        try await settle { reader.result == .missing(ArchiveNumber("ASN", 4)) }
 
         // once it left the picture, the label turned down may come again
         reader.again()
         reader.observe([])
         reader.observe([label])
-        XCTAssertEqual(reader.result, .looking(3))
+        XCTAssertEqual(reader.result, .looking(ArchiveNumber("ASN", 3)))
     }
 
     func testACodeThatIsNoLabelIsSaidButNotLookedUp() {
         var asked = 0
-        let reader = LabelReader(prefix: "ASN") { _ in
+        let reader = LabelReader(ranges: [NumberRange(prefix: "ASN")]) { _ in
             asked += 1
             return nil
         }
@@ -77,7 +97,7 @@ final class LabelReaderTests: XCTestCase {
         XCTAssertEqual(reader.result, .other("https://example.com"))
         // a label beside it wins at once
         reader.observe([FoundCode(payload: "https://example.com", box: .zero), FoundCode(payload: "ASN 7", box: .zero)])
-        XCTAssertEqual(reader.result, .looking(7))
+        XCTAssertEqual(reader.result, .looking(ArchiveNumber("ASN", 7)))
         XCTAssertEqual(asked, 0, "asked only after the task ran")
     }
 

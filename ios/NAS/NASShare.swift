@@ -254,6 +254,11 @@ final class NASShare: @unchecked Sendable {
         return try? JSONDecoder().decode(LibraryCatalog.self, from: data)
     }
 
+    func numberRanges() async -> [NumberRange]? {
+        guard let data = try? await read(LibraryLayout.numberRanges) else { return nil }
+        return try? JSONDecoder().decode(LibraryNumberRanges.self, from: data).ranges
+    }
+
     func searches() async -> [LibrarySearch] {
         guard let entries = try? await list(LibraryLayout.searches) else { return [] }
         var result: [LibrarySearch] = []

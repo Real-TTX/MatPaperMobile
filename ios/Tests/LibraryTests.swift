@@ -37,6 +37,10 @@ final class LibraryFormatTests: XCTestCase {
         XCTAssertTrue(meta.reviewed)
         XCTAssertEqual(meta.contentHash, "6d20c6406646a74a62123755bfca63147f69ec250cbaa4962d27002ff19104cf")
         XCTAssertEqual(meta.archiveSerialNumber, 1)
+        XCTAssertEqual(meta.archiveNumberPrefix, "ASN", "a file from before there were several number ranges")
+        let invoice = try XCTUnwrap(LibraryMeta.parse(Data(#"{ "archiveSerialNumber": 17, "archiveNumberPrefix": "RE" }"#.utf8)))
+        XCTAssertEqual(invoice.archiveNumberPrefix, "RE")
+        XCTAssertNil(LibraryMeta.parse(Data("{}".utf8))?.archiveNumberPrefix)
         XCTAssertEqual(meta.grossAmount, Decimal(string: "1424.5"))
         XCTAssertNil(LibraryMeta.parse(Data("not json".utf8)))
         XCTAssertNil(LibraryMeta.parse(Data("[1]".utf8)))
@@ -122,6 +126,16 @@ final class LibraryFormatTests: XCTestCase {
         XCTAssertEqual(NASStore.sorted([a, b], .oldest).map(\.id), [2, 1])
         XCTAssertEqual(NASStore.sorted([a, b], .title).map(\.id), [2, 1])
         XCTAssertEqual(NASStore.sorted([a, b], .asn).map(\.id), [2, 1])
+        // range by range, documents without a number at the end
+        let c = PaperDocument(id: 3, title: "c", review: "reviewed", archiveSerialNumber: 1, archiveNumberPrefix: "RE")
+        let d = PaperDocument(id: 4, title: "d", review: "reviewed", archiveSerialNumber: 9, archiveNumberPrefix: "ASN")
+        let none = PaperDocument(id: 5, title: "e", review: "reviewed")
+        XCTAssertEqual(NASStore.sorted([none, c, d], .asn).map(\.id), [4, 3, 5])
+        XCTAssertEqual(NASStore.sorted([none, c, d], .asnDesc).map(\.id), [4, 3, 5])
+        // the label finds its paper
+        var filter = DocumentFilter()
+        filter.text = "re 0001"
+        XCTAssertEqual(DocumentQuery.filtered([a, c, d], filter).map(\.id), [3])
     }
 }
 

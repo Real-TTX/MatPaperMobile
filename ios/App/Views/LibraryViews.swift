@@ -287,8 +287,8 @@ struct LibraryDocumentView: View {
                 FilingLinks(document: document) { filter, title in
                     LibraryResultsView(store: store, filter: filter, title: title)
                 }
-                if let number = document.archiveSerialNumber {
-                    LabeledContent("Archive number", value: "ASN \(String(format: "%05lld", number))")
+                if let number = document.archiveNumber {
+                    LabeledContent("Archive number", value: number.text(in: store.numberRanges))
                 }
             } header: {
                 Text("Filing")

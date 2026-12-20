@@ -11,6 +11,7 @@ final class NASStore: DocumentSource {
     struct Snapshot: Codable {
         var manifest: LibraryManifest?
         var catalog: LibraryCatalog?
+        var numberRanges: [NumberRange]?
         var searches: [LibrarySearch] = []
         var files: [LibraryFile] = []
         /// content hash → the text ThixPaper recognised
@@ -98,16 +99,19 @@ final class NASStore: DocumentSource {
         }
 
         status = .loading
-        let known = Dictionary(snapshot.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        // a file with a number whose letters an older version of this app did not read is read again
+        let current = snapshot.files.filter { $0.meta?.archiveSerialNumber == nil || $0.meta?.archiveNumberPrefix != nil }
+        let known = Dictionary(current.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         do {
             let found = try await run { share in
-                (await share.manifest(), await share.catalog(), await share.searches(), try await share.scan(known: known))
+                (await share.manifest(), await share.catalog(), await share.searches(), try await share.scan(known: known), await share.numberRanges())
             }
             var next = snapshot
             next.manifest = found.0 ?? snapshot.manifest
             next.catalog = found.1 ?? snapshot.catalog
             next.searches = found.2
             next.files = found.3
+            next.numberRanges = found.4
             next.refreshed = Date()
             snapshot = next
             rebuild()
@@ -170,6 +174,11 @@ final class NASStore: DocumentSource {
         names = lists
     }
 
+    /// The number ranges of the library, the default one first.
+    var numberRanges: [NumberRange] {
+        snapshot.numberRanges.flatMap { $0.isEmpty ? nil : $0 } ?? [.standard]
+    }
+
     // MARK: - search
 
     func text(of document: PaperDocument) -> String? {
@@ -186,7 +195,9 @@ final class NASStore: DocumentSource {
         let words = filter.text.lowercased().split(separator: " ").map(String.init)
         if !words.isEmpty {
             let hashes = Dictionary(snapshot.files.map { ($0.path, $0.meta?.contentHash) }, uniquingKeysWith: { first, _ in first })
+            let label = ArchiveNumber.label(filter.text)
             result = result.filter { document in
+                if label?.matches(document.archiveNumber) == true { return true }
                 var haystack = [document.title, document.correspondent?.name ?? "", document.documentType?.name ?? "", document.fileName ?? "",
                                 document.tagList.map(\.name).joined(separator: " "), document.archiveSerialNumber.map(String.init) ?? ""]
                 if let hash = document.path.flatMap({ hashes[$0] }) ?? nil, let text = snapshot.texts[hash] { haystack.append(text) }
@@ -206,8 +217,19 @@ final class NASStore: DocumentSource {
         case .title: return documents.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .amount: return documents.sorted { ($0.invoice?.gross ?? .greatestFiniteMagnitude) < ($1.invoice?.gross ?? .greatestFiniteMagnitude) }
         case .amountDesc: return documents.sorted { ($0.invoice?.gross ?? -.greatestFiniteMagnitude) > ($1.invoice?.gross ?? -.greatestFiniteMagnitude) }
-        case .asn: return documents.sorted { ($0.archiveSerialNumber ?? .max) < ($1.archiveSerialNumber ?? .max) }
-        case .asnDesc: return documents.sorted { ($0.archiveSerialNumber ?? .min) > ($1.archiveSerialNumber ?? .min) }
+        case .asn: return byNumber(documents, descending: false)
+        case .asnDesc: return byNumber(documents, descending: true)
+        }
+    }
+
+    /// As the papers lie in the folders (MatPaper's order): range by range, in the order of their numbers, those without one at the end.
+    nonisolated private static func byNumber(_ documents: [PaperDocument], descending: Bool) -> [PaperDocument] {
+        documents.sorted { a, b in
+            guard let first = a.archiveNumber else { return false }
+            guard let second = b.archiveNumber else { return true }
+            let (letters, others) = ((first.prefix ?? "").uppercased(), (second.prefix ?? "").uppercased())
+            if letters != others { return letters < others }
+            return descending ? first.number > second.number : first.number < second.number
         }
     }
 
