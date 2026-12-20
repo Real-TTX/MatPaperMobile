@@ -29,7 +29,7 @@ struct LabelResultCard: View {
     let labels: LabelSetup
     let again: () -> Void
     let open: (Int64) -> Void
-    let pick: (Int64) -> Void
+    let pick: (ArchiveNumber) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

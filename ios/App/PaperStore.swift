@@ -404,8 +404,9 @@ final class DocumentQuery {
 
     nonisolated static func filtered(_ documents: [PaperDocument], _ filter: DocumentFilter) -> [PaperDocument] {
         let text = filter.text.trimmingCharacters(in: .whitespaces).lowercased()
+        let label = ArchiveNumber.label(text)
         return documents.filter { document in
-            if !text.isEmpty {
+            if !text.isEmpty, label?.matches(document.archiveNumber) != true {
                 let haystack = [document.title, document.correspondent?.name ?? "", document.documentType?.name ?? "",
                                 document.archiveSerialNumber.map(String.init) ?? ""].joined(separator: " ").lowercased()
                 if !text.split(separator: " ").allSatisfy({ haystack.contains($0) }) { return false }

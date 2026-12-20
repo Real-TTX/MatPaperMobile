@@ -110,8 +110,8 @@ struct DocumentView: View {
                         LabeledContent("Tags") { TagChips(tags: document.tagList) }
                     }
                 }
-                if flow == nil, let number = document.archiveSerialNumber {
-                    LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number)")
+                if flow == nil, let number = document.archiveNumber {
+                    LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number.number)")
                 }
             } header: {
                 Text("Filing")
@@ -343,8 +343,8 @@ struct DocumentView: View {
             Text(verbatim: document.documentType?.name ?? String(localized: "None"))
                 .foregroundStyle(document.documentType == nil ? .secondary : .primary)
         }
-        if let number = document.archiveSerialNumber {
-            LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number)")
+        if let number = document.archiveNumber {
+            LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number.number)")
         }
         if let location = document.storageLocation {
             LabeledContent("Will be filed in", value: location.name)
@@ -465,7 +465,7 @@ struct DocumentView: View {
 
     /// One of MatPaper's suggestions: taken when the document has its value now.
     private struct Choice: Identifiable {
-        enum Kind { case correspondent(Named), newCorrespondent(String), archiveNumber(Int64) }
+        enum Kind { case correspondent(Named), newCorrespondent(String), archiveNumber(ArchiveNumber) }
         let id: String
         let kind: Kind
     }
@@ -479,8 +479,8 @@ struct DocumentView: View {
         for name in suggestions.correspondents.prefix(3) where !Self.sameName(name, original.correspondent?.name) {
             list.append(Choice(id: "n" + name, kind: .newCorrespondent(name)))
         }
-        if let number = suggestions.archiveSerialNumber, number != original.archiveSerialNumber {
-            list.append(Choice(id: "a\(number)", kind: .archiveNumber(number)))
+        if let number = suggestions.archiveNumber, number != original.archiveNumber {
+            list.append(Choice(id: "a\(number.prefix ?? "")\(number.number)", kind: .archiveNumber(number)))
         }
         return list
     }
@@ -494,7 +494,7 @@ struct DocumentView: View {
         switch choice.kind {
         case .correspondent(let named): return document.correspondent?.id == named.id
         case .newCorrespondent(let name): return Self.sameName(name, document.correspondent?.name)
-        case .archiveNumber(let number): return document.archiveSerialNumber == number
+        case .archiveNumber(let number): return document.archiveNumber == number
         }
     }
 
@@ -519,7 +519,7 @@ struct DocumentView: View {
             case .newCorrespondent(let name):
                 return (name, taken ? String(localized: "New correspondent – made in MatPaper") : String(localized: "New correspondent"))
             case .archiveNumber(let number):
-                return (me?.archiveText(number) ?? "\(number)", String(localized: "Archive number from the label"))
+                return (me?.archiveText(number) ?? "\(number.number)", String(localized: "Archive number from the label"))
             }
         }()
         return Button {
@@ -578,7 +578,7 @@ struct DocumentView: View {
                 change.set("createNames", .bool(true))
             }
         case .archiveNumber(let number):
-            change.set("archiveSerialNumber", taken ? original.archiveSerialNumber.map { .int($0) } ?? .null : .int(number))
+            change.set(taken ? original.archiveNumber : number)
         }
         guard !busy else { return }
         choosing = choice.id
@@ -676,7 +676,7 @@ struct DocumentView: View {
     private func reload() async {
         guard let api = store.api else { return }
         if let fresh = try? await api.document(document.id) {
-            let untouched = document.correspondent?.id == original.correspondent?.id && document.archiveSerialNumber == original.archiveSerialNumber
+            let untouched = document.correspondent?.id == original.correspondent?.id && document.archiveNumber == original.archiveNumber
             document = fresh
             if untouched { original = fresh }
         }

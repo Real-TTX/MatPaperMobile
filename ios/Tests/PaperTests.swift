@@ -52,7 +52,16 @@ final class PaperAPITests: XCTestCase {
         XCTAssertFalse(me.canBlock)
         XCTAssertFalse(me.canShare)
         XCTAssertTrue(me.has(.uploadFiling))
-        XCTAssertEqual(me.archiveText(117), "ASN 00117")
+        XCTAssertEqual(me.archiveText(ArchiveNumber(nil, 117)), "ASN 00117")
+        XCTAssertFalse(me.has(.numberRanges))
+
+        // several number ranges: each with its letters and digits
+        let several = json.replacingOccurrences(of: "\"web-view\"", with: "\"web-view\", \"number-ranges\"").replacingOccurrences(of: "\"digits\": 5",
+            with: "\"digits\": 5, \"ranges\": [ { \"prefix\": \"ASN\", \"name\": \"\", \"digits\": 5, \"format\": \"ASN 00000\" }, { \"prefix\": \"RE\", \"name\": \"Rechnungen\", \"digits\": 4, \"format\": \"RE 0000\" } ]")
+        let ranges = try JSONDecoder().decode(PaperMe.self, from: Data(several.utf8))
+        XCTAssertTrue(ranges.has(.numberRanges))
+        XCTAssertEqual(ranges.numberRanges.map(\.title), ["ASN", "RE – Rechnungen"])
+        XCTAssertEqual(ranges.archiveText(ArchiveNumber("RE", 117)), "RE 0117")
         XCTAssertEqual(me.name, "Alice")
 
         // a key that may only read files nothing, whatever the features say
@@ -144,6 +153,30 @@ final class FilingDraftTests: XCTestCase {
         XCTAssertEqual(fields["date"], .string("2025-04-01"))
         XCTAssertEqual(fields["archiveSerialNumber"], .null)
         XCTAssertNil(fields["createNames"])
+    }
+
+    func testTheNumberGoesWithItsRange() throws {
+        let ranges = [NumberRange(prefix: "ASN"), NumberRange(prefix: "RE", name: "Rechnungen")]
+        var document = try document()
+        document.archiveNumberPrefix = "RE"
+        var draft = FilingDraft(document, ranges: ranges)
+        XCTAssertEqual(draft.numberRange, "RE")
+        XCTAssertTrue(draft.change(against: document).isEmpty)
+        draft.archiveNumber = "118"
+        XCTAssertEqual(draft.change(against: document).fields, ["archiveSerialNumber": .int(118), "archiveNumberPrefix": .string("RE")])
+
+        // the same number in another range is another number
+        draft.archiveNumber = "117"
+        draft.numberRange = "ASN"
+        XCTAssertEqual(draft.change(against: document).fields, ["archiveSerialNumber": .int(117), "archiveNumberPrefix": .string("ASN")])
+
+        // without a number the range alone changes nothing; a new number starts in the default range
+        document.archiveSerialNumber = nil
+        document.archiveNumberPrefix = nil
+        draft = FilingDraft(document, ranges: ranges)
+        XCTAssertEqual(draft.numberRange, "ASN")
+        draft.numberRange = "RE"
+        XCTAssertTrue(draft.change(against: document).isEmpty)
     }
 
     func testAnArchiveNumberMustBeAWholeNumberFromOne() throws {

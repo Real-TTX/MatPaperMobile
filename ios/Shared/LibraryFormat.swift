@@ -14,6 +14,7 @@ enum LibraryLayout {
 
     static let manifest = ".thixpaper/library.json"
     static let catalog = ".thixpaper/catalog.json"
+    static let numberRanges = ".thixpaper/number-ranges.json"
     static let searches = ".thixpaper/searches"
     static let trash = ".thixpaper/trash"
     static let blocklist = ".thixpaper/blocklist.json"
@@ -79,6 +80,8 @@ struct LibraryMeta: Codable, Hashable, Sendable {
     var originalFileName: String?
     var contentHash: String?
     var archiveSerialNumber: Int64?
+    /// The letters of its number range; always there with a number (a file from before says none: ASN), nil = read by an older version of this app.
+    var archiveNumberPrefix: String?
     var invoiceNumber: String?
     var isEInvoice = false
     var netAmount: Decimal?
@@ -121,6 +124,7 @@ struct LibraryMeta: Codable, Hashable, Sendable {
         meta.originalFileName = text("originalFileName")
         meta.contentHash = text("contentHash")?.lowercased()
         meta.archiveSerialNumber = object["archiveSerialNumber"]?.int
+        meta.archiveNumberPrefix = meta.archiveSerialNumber == nil ? nil : text("archiveNumberPrefix") ?? NumberRange.defaultPrefix
         meta.invoiceNumber = text("invoiceNumber")
         meta.isEInvoice = object["isEInvoice"]?.bool ?? false
         meta.netAmount = amount("netAmount")
@@ -179,6 +183,11 @@ struct LibraryCatalog: Codable, Sendable {
     var documentTypes: [Entry]?
     var tags: [Entry]?
     var projects: [Entry]?
+}
+
+/// `.thixpaper/number-ranges.json`: the number ranges of the archive numbers, the default one first (no file: the one range ASN).
+struct LibraryNumberRanges: Codable, Sendable {
+    var ranges: [NumberRange]
 }
 
 /// A saved search of the library (`.thixpaper/searches/<id>.json`): its name and filter, as ThixPaper writes them.
@@ -243,7 +252,8 @@ extension LibraryFile {
         var document = PaperDocument(id: LibraryID.of(path), title: title, date: meta?.date, added: stamp, modified: stamp,
                                      correspondent: named(meta?.correspondent), documentType: named(meta?.documentType), project: named(meta?.project),
                                      tags: (meta?.tags ?? []).map { Named(id: LibraryID.name($0), name: $0, color: colors[$0.lowercased()]) },
-                                     review: isPending ? "pending" : "reviewed", archiveSerialNumber: meta?.archiveSerialNumber, fileName: name,
+                                     review: isPending ? "pending" : "reviewed", archiveSerialNumber: meta?.archiveSerialNumber,
+                                     archiveNumberPrefix: meta?.archiveNumberPrefix, fileName: name,
                                      contentType: LibraryLayout.contentType(name), fileSize: size, pageCount: nil,
                                      contentHash: meta?.contentHash ?? "\(path)@\(Int(modified.timeIntervalSince1970))", invoice: invoice)
         document.path = path

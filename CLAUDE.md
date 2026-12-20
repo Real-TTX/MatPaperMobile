@@ -45,7 +45,9 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   here; `delete`, `block`, `inbox`, `trash`, `share`, `thumbnail`, `upload-filing`, `web-view`), `PaperDocument` (every field of a newer MatPaper
   optional), `DocumentFilter` (ids, never names: `correspondent`, `type`, `tag` + `tagMatch=all`, `project`, `from`/`to`, `sort`; `view=web` = the lists
   of the browser), `DocumentChange` (a `PATCH` of only the fields set, `.null` clears), names, storage locations, suggestions, share links, the next
-  archive number, `uploadRequest`.
+  archive number, `uploadRequest`. **Number ranges** (`Shared/ArchiveNumber.swift`; MatPaper's "Nummernkreise", feature `number-ranges`): `NumberRange`
+  (letters, name, digits; `PaperMe.numberRanges`, the default one first, an older MatPaper's one prefix), `ArchiveNumber` = letters + number – without
+  letters it is meant in any range. `DocumentChange.set(_:)` sends number and letters together; the editor shows the range only when there are several.
 - **Store** (`App/PaperStore.swift`, one per connection): `snapshot.json` in Application Support/MatPaper/<id> – `me`, the names, the storage
   locations, the inbox (`review=pending`), the ignored, the newest 200 of the archive – so the app opens with the last state and works offline
   (`Status.offline` shows "Offline – Stand …"; 401 = `signedOut`). Every change goes to MatPaper first, its answer into the lists (`take`); `changed`
@@ -123,9 +125,9 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   (`scan.openWithTab`, Settings › Scan, now OFF by default), the widget, the control and `matpaper://scan` still open it at once.
   **Labels** (`App/Scan/LabelReader.swift`, `LabelViews.swift`; MatPaper README "Scanning a label with the phone"): `ScanCamera.mode` document |
   label – in label mode the frames go through `LabelDetector` (Vision's `VNDetectBarcodesRequest`: QR, Code 128 …; the simulator runs only revision 1 –
-  3 and 4 find nothing there) instead of the outline; `ArchiveLabel.number` = MatPaper's `ParseAsnLoosely` (the prefix of `/me`, a bare number, the
-  default `ASN`); `LabelReader` as MatPaper's web scanner: a label read is shown and WAITS (`LabelResultCard`: the number, the document –
-  `PaperStore.document(archiveNumber:)`: `q=<n>&review=any`, only the exact number, offline the kept ones –, Öffnen / Nochmal scannen; the one
+  3 and 4 find nothing there) instead of the outline; `ArchiveLabel.number` = MatPaper's `ParseAsnLoosely` (the letters of the number ranges of `/me`, a bare number, the
+  default `ASN`; in the editor a bare number is meant in the range chosen); `LabelReader` as MatPaper's web scanner: a label read is shown and WAITS (`LabelResultCard`: the number, the document –
+  `PaperStore.document(archiveNumber:)`: `q=RE <n>&review=any`, only the exact number and range, offline the kept ones –, Öffnen / Nochmal scannen; the one
   turned down is not offered again while it stays in the picture; a code that is no label is said, not looked up). `ScannerView(mode:labels:)` with a
   `LabelSetup` (purpose `find` or `pick(documentID:)`): the switch Dokument | Etikett at the bottom (not for `pick`), the codes framed (`CodeBox`,
   green = a label). Opened from Scannen, the scan menu at the top right of Dokumente (`scanMenu`, user 11.12.2026 "ein Dropdown … Document / Barcode": Dokument =
@@ -153,7 +155,7 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
 - **Libraries on a NAS** (as ThixPaper, no server; user 10.12.2026 "dann wäre es wie bei ThixPaper?"): a connection of kind `nas` (host with port,
   share, folder of the library, user; the password in the keychain `password.<id>`) is a folder of ThixPaper's format (ThixPaper `docs/FORMAT.md`):
   `Shared/LibraryFormat.swift` reads it – `LibraryMeta` = MatPaper's `.matpaper.json` (names, never ids; read loosely), `LibraryManifest`,
-  `LibraryCatalog`, `LibrarySearch` (the saved searches), `LibraryFile` → `PaperDocument` (the number = FNV-1a of the path, `LibraryID`; `path` set;
+  `LibraryCatalog`, `LibraryNumberRanges` (`number-ranges.json`, only read; a sidecar with a number and no letters means ASN), `LibrarySearch` (the saved searches), `LibraryFile` → `PaperDocument` (the number = FNV-1a of the path, `LibraryID`; `path` set;
   `canEdit`/`isOwner` false), `LibraryLayout` (Eingang, `.thixpaper/cache/<xx>/<hash>.png|.text.json`, ThixPaper's document types, what a walk skips).
   `NAS/NASShare.swift` (SMBClient, app + share extension): paths of the library, `scan(known:)` walks every folder and reads a sidecar only when its
   time changed, `putIntoInbox` = the file under a free name in `Eingang/` (written as `.part`, renamed) plus a sidecar with `version`, `token`, the

@@ -199,7 +199,7 @@ struct DocumentsView: View {
     private var labelSetup: LabelSetup? {
         guard let me = store.me, me.archiveNumbers?.enabled == true else { return nil }
         let store = store
-        return LabelSetup(purpose: .find, prefix: me.archiveNumbers?.prefix, text: me.archiveText,
+        return LabelSetup(purpose: .find, ranges: me.numberRanges, text: me.archiveText,
                           lookup: { try await store.document(archiveNumber: $0) },
                           open: { id in
                               opening = id

@@ -30,6 +30,8 @@ struct PaperMe: Codable, Equatable, Sendable {
         let format: String?
         let prefix: String?
         let digits: Int?
+        /// Every number range, the default one first (feature `number-ranges`; nil from an older MatPaper: the one of `prefix`).
+        var ranges: [NumberRange]?
     }
 
     func has(_ feature: Feature) -> Bool { features?.contains(feature.rawValue) ?? false }
@@ -39,6 +41,7 @@ struct PaperMe: Codable, Equatable, Sendable {
         case uploadFiling = "upload-filing"
         case webView = "web-view"
         case tasks
+        case numberRanges = "number-ranges"
     }
 
     /// An administrator whose MatPaper has the imports, exports and their history in the API (`/api/v1/tasks`).
@@ -53,15 +56,15 @@ struct PaperMe: Codable, Equatable, Sendable {
     var hasThumbnails: Bool { has(.thumbnail) }
     var name: String { (displayName?.isEmpty == false ? displayName : nil) ?? username }
 
-    /// An archive number as it is written on a label: `ASN 00117`.
-    func archiveText(_ number: Int64) -> String {
-        guard let numbers = archiveNumbers, let prefix = numbers.prefix else {
-            return "\(number)"
-        }
+    /// The number ranges of the archive numbers, the default one first; empty when this MatPaper says nothing about them.
+    var numberRanges: [NumberRange] {
+        if let ranges = archiveNumbers?.ranges, !ranges.isEmpty { return ranges }
+        return archiveNumbers?.prefix.map { [NumberRange(prefix: $0, name: nil, digits: archiveNumbers?.digits)] } ?? []
+    }
 
-        let digits = String(number)
-        let padded = String(repeating: "0", count: max((numbers.digits ?? 0) - digits.count, 0)) + digits
-        return prefix.isEmpty ? padded : "\(prefix) \(padded)"
+    /// An archive number as it is written on a label: `ASN 00117`.
+    func archiveText(_ number: ArchiveNumber) -> String {
+        numberRanges.isEmpty && number.prefix == nil ? "\(number.number)" : number.text(in: numberRanges)
     }
 }
 
@@ -94,6 +97,8 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     /// `pending` (in the inbox), `reviewed`, `ignored`.
     var review: String
     var archiveSerialNumber: Int64?
+    /// The letters of its number range (`RE`); nil without a number, or from an older MatPaper.
+    var archiveNumberPrefix: String?
     var fileName: String?
     var contentType: String?
     var fileSize: Int64?
@@ -114,6 +119,7 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     /// A library on a NAS: where the file lies in it (never from MatPaper).
     var path: String?
 
+    var archiveNumber: ArchiveNumber? { archiveSerialNumber.map { ArchiveNumber(archiveNumberPrefix, $0) } }
     var tagList: [Named] { tags ?? [] }
     var isPending: Bool { review == "pending" }
     var isIgnored: Bool { review == "ignored" }
@@ -158,6 +164,9 @@ struct Suggestions: Codable, Sendable {
     let correspondents: [String]
     let existingCorrespondent: Named?
     let archiveSerialNumber: Int64?
+    var archiveNumberPrefix: String?
+
+    var archiveNumber: ArchiveNumber? { archiveSerialNumber.map { ArchiveNumber(archiveNumberPrefix, $0) } }
 }
 
 /// An entry of the names (correspondents, tags, document types, projects) with the number of documents.
@@ -278,6 +287,12 @@ struct DocumentChange: Sendable {
 
     mutating func set(_ key: String, _ value: JSONValue) { fields[key] = value }
 
+    /// The archive number with its range; without letters MatPaper keeps the range of the document (else the default one).
+    mutating func set(_ number: ArchiveNumber?) {
+        set("archiveSerialNumber", number.map { .int($0.number) } ?? .null)
+        if let prefix = number?.prefix { set("archiveNumberPrefix", .string(prefix)) }
+    }
+
     static func text(_ value: String?) -> JSONValue {
         guard let value, !value.trimmingCharacters(in: .whitespaces).isEmpty else { return .null }
         return .string(value.trimmingCharacters(in: .whitespaces))
@@ -367,7 +382,11 @@ struct PaperAPI: Sendable {
 
     func names(_ list: NameList) async throws -> [NameEntry] { try await client.get(list.rawValue) }
 
-    func nextArchiveNumber() async throws -> NextArchiveNumber { try await client.get("archive-numbers/next") }
+    /// The next free number of a number range (nil: the default one, all an older MatPaper knows).
+    func nextArchiveNumber(prefix: String?) async throws -> NextArchiveNumber {
+        let query = prefix.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.map { "?prefix=\($0)" } ?? ""
+        return try await client.get("archive-numbers/next\(query)")
+    }
 
     func shareLinks(_ id: Int64) async throws -> [ShareLink] { try await client.get("documents/\(id)/share-links") }
 
