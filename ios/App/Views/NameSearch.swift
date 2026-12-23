@@ -1,18 +1,19 @@
 import MatKit
 import SwiftUI
 
-// Searching by tags, correspondents, types and projects (user 10.12.2026: "Wo kann man nach Tags gut suchen?"): the search suggests the names that
+// Searching by tags, correspondents, recipients, types and projects (user 10.12.2026: "Wo kann man nach Tags gut suchen?"): the search suggests the names that
 // match what is typed (a tap makes it a filter), a bar above the list browses every name with its number of documents, the most used tags are one
-// tap away, and on a document's page its correspondent, type, project and tags each open the documents that have it.
+// tap away, and on a document's page its correspondent, recipient, type, project and tags each open the documents that have it.
 
-/// The four kinds of names of a document.
+/// The kinds of names of a document.
 enum NameKind: CaseIterable, Hashable {
-    case tag, correspondent, type, project
+    case tag, correspondent, recipient, type, project
 
     var symbol: String {
         switch self {
         case .tag: return "tag"
         case .correspondent: return "person"
+        case .recipient: return "building.2"
         case .type: return "doc"
         case .project: return "folder"
         }
@@ -22,6 +23,7 @@ enum NameKind: CaseIterable, Hashable {
         switch self {
         case .tag: return String(localized: "Tags")
         case .correspondent: return String(localized: "Correspondents")
+        case .recipient: return String(localized: "Recipients")
         case .type: return String(localized: "Document types")
         case .project: return String(localized: "Projects")
         }
@@ -31,6 +33,7 @@ enum NameKind: CaseIterable, Hashable {
         switch self {
         case .tag: return names.tags
         case .correspondent: return names.correspondents
+        case .recipient: return names.recipients
         case .type: return names.types
         case .project: return names.projects
         }
@@ -38,11 +41,12 @@ enum NameKind: CaseIterable, Hashable {
 }
 
 extension DocumentFilter {
-    /// The filter with this name added (a correspondent or tag beside the others, a type or project instead of the one set).
+    /// The filter with this name added (a correspondent, recipient or tag beside the others, a type or project instead of the one set).
     mutating func add(_ kind: NameKind, _ named: Named) {
         switch kind {
         case .tag: if !tags.contains(where: { $0.id == named.id }) { tags.append(named) }
         case .correspondent: if !correspondents.contains(where: { $0.id == named.id }) { correspondents.append(named) }
+        case .recipient: if !recipients.contains(where: { $0.id == named.id }) { recipients.append(named) }
         case .type: type = named
         case .project: project = named
         }
@@ -153,7 +157,7 @@ struct NameEntryRow: View {
     }
 }
 
-/// Above the list while nothing is searched: browse tags, correspondents, types, projects – and the most used tags, one tap each.
+/// Above the list while nothing is searched: browse tags, correspondents, recipients, types, projects – and the most used tags, one tap each.
 struct BrowseBar: View {
     @Binding var filter: DocumentFilter
     let names: NameLists
@@ -385,21 +389,30 @@ struct LibraryResultsView: View {
 /// The filing of a document, each name a link to the documents that have it (`results` makes the list of the store shown).
 struct FilingLinks<Results: View>: View {
     let document: PaperDocument
+    /// The archive has recipients: then a document without one says so.
+    let showsRecipient: Bool
+    /// What the names of a document that waits were recognised by.
+    var reasons: DocumentReasons?
     let results: (DocumentFilter, String) -> Results
 
     var body: some View {
+        if let recipient = document.recipient {
+            link(.recipient, recipient, label: String(localized: "Recipient"), reason(.recipient))
+        } else if showsRecipient {
+            LabeledContent("Recipient", value: "–")
+        }
         if let correspondent = document.correspondent {
-            link(.correspondent, correspondent, label: String(localized: "Correspondent"))
+            link(.correspondent, correspondent, label: String(localized: "Correspondent"), reason(.correspondent))
         } else {
             LabeledContent("Correspondent", value: "–")
         }
         if let type = document.documentType {
-            link(.type, type, label: String(localized: "Document type"))
+            link(.type, type, label: String(localized: "Document type"), reason(.type))
         } else {
             LabeledContent("Document type", value: "–")
         }
         if let project = document.project {
-            link(.project, project, label: String(localized: "Project"))
+            link(.project, project, label: String(localized: "Project"), reason(.project))
         }
         ForEach(document.tagList) { tag in
             NavigationLink {
@@ -420,12 +433,18 @@ struct FilingLinks<Results: View>: View {
         }
     }
 
-    private func link(_ kind: NameKind, _ named: Named, label: String) -> some View {
+    /// A tap opens the documents here, so only what is said without one is shown.
+    private func reason(_ field: FieldReason.Field) -> FieldReason? {
+        reasons?.of(field, in: document).flatMap { $0.isSaidAtOnce ? $0 : nil }
+    }
+
+    private func link(_ kind: NameKind, _ named: Named, label: String, _ reason: FieldReason?) -> some View {
         NavigationLink {
             results(.only(kind, named), named.name)
                 .matPushedPage()
         } label: {
-            LabeledContent(label, value: named.name)
+            ReasonedFact(label, value: named.name, reason: reason)
         }
+        .accessibilityIdentifier("link-\(kind)")
     }
 }

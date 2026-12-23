@@ -73,8 +73,27 @@ final class StubServer: @unchecked Sendable {
 actor StubPaper {
     private var documents: [PaperDocument]
     private var suggestions = Suggestions(correspondents: [], existingCorrespondent: nil, archiveSerialNumber: nil)
+    /// Nil: an older MatPaper, that knows none.
+    private let recipients: [NameEntry]?
+    /// The tags a recipient brings to a document that waits.
+    private let presets: [Int64: [Named]]
 
-    init(_ documents: [PaperDocument]) { self.documents = documents }
+    init(_ documents: [PaperDocument], recipients: [NameEntry]? = nil, presets: [Int64: [Named]] = [:]) {
+        self.documents = documents
+        self.recipients = recipients
+        self.presets = presets
+    }
+
+    func document(_ id: Int64) -> PaperDocument? { documents.first { $0.id == id } }
+
+    /// As MatPaper: another recipient takes along what the one before had brought and brings its own, while the document waits.
+    private func set(recipient id: Int64?, at index: Int) {
+        let old = documents[index].recipient?.id
+        documents[index].recipient = recipients?.first { $0.id == id }?.named
+        guard documents[index].isPending, old != id else { return }
+        let gone = Set(presets[old ?? 0, default: []].map(\.id))
+        documents[index].tags = documents[index].tagList.filter { !gone.contains($0.id) } + presets[id ?? 0, default: []]
+    }
 
     func set(_ documents: [PaperDocument], suggestions: Suggestions? = nil) {
         self.documents = documents
@@ -85,7 +104,7 @@ actor StubPaper {
         let parts = request.path.split(separator: "/").map(String.init)
         switch parts.first {
         case "me":
-            return .json(#"{"id": 1, "username": "a", "canWrite": true, "features": ["filing", "inbox"]}"#)
+            return .json(#"{"id": 1, "username": "a", "canWrite": true, "features": ["filing", "inbox"\#(recipients == nil ? "" : #", "recipients", "reasons""#)]}"#)
         case "documents" where parts.count == 1:
             let review = request.query["review"] == "archive" ? "reviewed" : request.query["review"]
             let list = documents.filter { $0.review == review }
@@ -99,8 +118,18 @@ actor StubPaper {
                 documents.remove(at: index)
                 return StubServer.Answer(status: 204)
             }
-            if request.method == "PATCH", let review = request.fields["review"]?.string { documents[index].review = review }
+            if request.method == "PATCH" {
+                if let recipient = request.fields["recipient"] {
+                    guard recipient == .null || recipients?.contains(where: { .int($0.id) == recipient }) == true else {
+                        return .json(#"{"errors": {"recipient": "There is no recipient of that name."}}"#, status: 400)
+                    }
+                    set(recipient: recipients?.first { .int($0.id) == recipient }?.id, at: index)
+                }
+                if let review = request.fields["review"]?.string { documents[index].review = review }
+            }
             return try .json(documents[index])
+        case "recipients" where recipients != nil:
+            return try .json(recipients)
         case "correspondents", "tags", "document-types", "projects", "storage-locations":
             return .json("[]")
         default:

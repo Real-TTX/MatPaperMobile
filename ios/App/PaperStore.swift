@@ -31,6 +31,8 @@ final class PaperStore {
         var types: [NameEntry] = []
         var tags: [NameEntry] = []
         var projects: [NameEntry] = []
+        /// Nil: kept by an older version of this app.
+        var recipients: [NameEntry]?
         var storageLocations: [StorageLocation] = []
         var inbox: [PaperDocument] = []
         var ignored: [PaperDocument] = []
@@ -108,6 +110,8 @@ final class PaperStore {
     var types: [NameEntry] { snapshot.types }
     var tags: [NameEntry] { snapshot.tags }
     var projects: [NameEntry] { snapshot.projects }
+    /// The companies and persons of this MatPaper; empty when it has none, or knows no recipients yet: then nothing says anything about them.
+    var recipients: [NameEntry] { snapshot.recipients ?? [] }
     var storageLocations: [StorageLocation] { snapshot.storageLocations }
     var refreshed: Date? { snapshot.refreshed }
 
@@ -170,6 +174,7 @@ final class PaperStore {
                 next.types = lists.names.types ?? next.types
                 next.tags = lists.names.tags ?? next.tags
                 next.projects = lists.names.projects ?? next.projects
+                next.recipients = me.has(.recipients) ? lists.names.recipients ?? next.recipients : []
                 next.storageLocations = lists.names.locations ?? next.storageLocations
                 next.recent = lists.recent.items
                 next.archiveTotal = lists.recent.total
@@ -178,6 +183,7 @@ final class PaperStore {
             }
             next.refreshed = Date()
             snapshot = next
+            ConnectionFeatures.save(recipients: recipients.map(\.named), for: connection.id)
             reached(after: before)
             save()
             WidgetSummary.publish()
@@ -258,13 +264,15 @@ final class PaperStore {
 
     /// The names of MatPaper and where it files; nil: an older MatPaper does not hand them out (feature `names`), the app keeps what it had.
     private func names(_ api: PaperAPI, _ me: PaperMe) async
-        -> (correspondents: [NameEntry]?, types: [NameEntry]?, tags: [NameEntry]?, projects: [NameEntry]?, locations: [StorageLocation]?) {
+        -> (correspondents: [NameEntry]?, types: [NameEntry]?, tags: [NameEntry]?, projects: [NameEntry]?, recipients: [NameEntry]?,
+            locations: [StorageLocation]?) {
         async let correspondents = api.names(.correspondents)
         async let types = api.names(.documentTypes)
         async let tags = api.names(.tags)
         async let projects = api.names(.projects)
+        async let recipients = me.has(.recipients) ? api.names(.recipients) : nil
         async let locations = me.hasInbox ? api.storageLocations() : nil
-        return (try? await correspondents, try? await types, try? await tags, try? await projects, try? await locations)
+        return (try? await correspondents, try? await types, try? await tags, try? await projects, try? await recipients, try? await locations)
     }
 
     /// Both piles anew, as far as they were here: whoever has scrolled down does not lose the place. What was ignored is left out where MatPaper does not say
@@ -414,6 +422,11 @@ final class PaperStore {
                  refile: Bool = false) async throws -> PaperDocument {
         var change = change
         change.set("review", .string("reviewed"))
+        // MatPaper takes the recipient as confirmed only when it is named: an app that does not show it confirms none. Without one nothing is said: MatPaper may have
+        // recognised it meanwhile.
+        if change.fields["recipient"] == nil, me?.has(.recipients) == true, let recipient = document.recipient {
+            change.set("recipient", .int(recipient.id))
+        }
         if document.isInPlace {
             change.set("filingMode", .string(refile ? "refile" : "keep"))
         }
@@ -428,6 +441,17 @@ final class PaperStore {
         change.set("review", .string("ignored"))
         _ = try await self.change(document, change)
     }
+
+    /// Another recipient (nil: none). MatPaper answers at once: while the document waits in the inbox it gives it the tags, the project and the storage location
+    /// set up for this one, and takes back what the one before had brought.
+    func setRecipient(_ id: Int64?, of document: PaperDocument) async throws -> PaperDocument {
+        var change = DocumentChange()
+        change.set("recipient", id.map(JSONValue.int) ?? .null)
+        return try await self.change(document, change)
+    }
+
+    /// Whether a page of the document has a word about its recipient: with none set up there is nothing to say.
+    func showsRecipient(of document: PaperDocument) -> Bool { !recipients.isEmpty || document.recipient != nil }
 
     func backToInbox(_ document: PaperDocument) async throws {
         var change = DocumentChange()
@@ -658,11 +682,14 @@ final class DocumentQuery {
             default: break
             }
             if !text.isEmpty, label?.matches(document.archiveNumber) != true {
-                let haystack = [document.title, document.correspondent?.name ?? "", document.documentType?.name ?? "",
+                let haystack = [document.title, document.correspondent?.name ?? "", document.recipient?.name ?? "", document.documentType?.name ?? "",
                                 document.archiveSerialNumber.map(String.init) ?? ""].joined(separator: " ").lowercased()
                 if !text.split(separator: " ").allSatisfy({ haystack.contains($0) }) { return false }
             }
             if !filter.correspondents.isEmpty, !filter.correspondents.contains(where: { $0.id == document.correspondent?.id }) { return false }
+            if !filter.recipients.isEmpty || filter.withoutRecipient {
+                guard document.recipient.map({ recipient in filter.recipients.contains { $0.id == recipient.id } }) ?? filter.withoutRecipient else { return false }
+            }
             if let type = filter.type, document.documentType?.id != type.id { return false }
             if let project = filter.project, document.project?.id != project.id { return false }
             if !filter.tags.isEmpty {

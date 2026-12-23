@@ -58,7 +58,13 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   here; `delete`, `block`, `inbox`, `trash`, `share`, `thumbnail`, `upload-filing`, `web-view`), `PaperDocument` (every field of a newer MatPaper
   optional), `DocumentFilter` (ids, never names: `correspondent`, `type`, `tag` + `tagMatch=all`, `project`, `from`/`to`, `sort`; `view=web` = the lists
   of the browser), `DocumentChange` (a `PATCH` of only the fields set, `.null` clears), names, storage locations, suggestions, share links, the next
-  archive number, `uploadRequest`. **Number ranges** (`Shared/ArchiveNumber.swift`; MatPaper's "Nummernkreise", feature `number-ranges`): `NumberRange`
+  archive number, `uploadRequest`. **Recipients** (feature `recipients`: for whom a document is, the companies and persons of the archive; made and edited only in the
+  browser): `PaperDocument.recipient`, `NameList.recipients`, `DocumentFilter.recipients` + `withoutRecipient` (`recipient=none`, one or the other). MatPaper takes a
+  recipient as confirmed **only when the `PATCH` with `review: reviewed` names it**, so `PaperStore.confirm` always does – and says nothing where there is none (it may
+  have been recognised meanwhile). While a document waits, another recipient brings the tags, the project and the storage location set up for it and takes those of the
+  one before away: `setRecipient` sends it at once, and its answer is what counts. **Reasons** (feature `reasons`, with the suggestions): `FieldReason`; the sentences are
+  `App/DocumentReasons.swift`, word for word those of the browser (MatPaper `Services/Recognition/FieldReasons.cs`, `SharedResource.de.resx`). `DocumentReasons` leaves out
+  what a person entered or confirmed, and a reason is none for another value than the one it came with. **Number ranges** (`Shared/ArchiveNumber.swift`; MatPaper's "Nummernkreise", feature `number-ranges`): `NumberRange`
   (letters, name, digits; `PaperMe.numberRanges`, the default one first, an older MatPaper's one prefix), `ArchiveNumber` = letters + number – without
   letters it is meant in any range. `DocumentChange.set(_:)` sends number and letters together; the editor shows the range only when there are several, and its
   field takes a whole label: letters of a range choose it, others are refused (`FilingDraft.archiveNumber`). **A document's date is a day, kept as text**
@@ -149,6 +155,10 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   decision. **A document that was never filed has no trash**: MatPaper deletes a staged file with its document, for good
   (`PaperDocument.losesFile` = `isStaged`, of an older MatPaper: pending) – every question and button says so (`DeleteText`: "Endgültig löschen"), and
   there is nothing to undo.
+  **For whom it is** stands first under "Übernehmen legt es so ab" (only when the archive has recipients, `PaperStore.showsRecipient`): `RecipientPicker`, a menu whose choice is sent
+  at once; tags, project and location below it follow. The same menu in the editor: a waiting document takes the choice at once there too (`FilingEditor.choose`, the
+  draft goes on from the answer, tag by tag), and "Abbrechen" puts the recipient back; a filed one takes it with "Sichern". `ReasonLine` (`App/Views/ReasonViews.swift`) below a field =
+  why it has its value: at once for a guess ("Bitte prüfen: …"), the recipient, the correspondent and what a recipient brought, the others behind a tap on the row (✦, `ReasonedFact`).
   **MatPaper's suggestions** (`GET documents/{id}/suggestions`; user 11.12.2026: a tapped one must show it was chosen) are a section of their own
   ("Vorschläge von MatPaper", in the review and on the page of a document waiting): an existing correspondent, up to three new names, the archive
   number of the label – each a row with a circle; a tap sends it at once (`PATCH`, a new name with `createNames`) and the row is checked, green and
@@ -210,7 +220,8 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   original with a loupe, or moved by VoiceOver's actions left, right, up and down, kept convex; turn, look, "Neu erkennen", "Ganzes Foto"; `PageEdit`: turning and a look show the result, the outline the original),
   the menu of a tile turns, moves, deletes;
   "Weitere Seiten" opens the scanner with the pages; the title read on the device (`TitleSuggestion`: Vision, the tallest line of the upper half that
-  is no date/mail/address – sent with `upload-filing` and into a library's sidecar), the MatPaper. Photos are cut and straightened as scans; Files
+  is no date/mail/address – sent with `upload-filing` and into a library's sidecar), for whom it is ("Automatisch" = MatPaper finds out; the names are kept per connection, `ConnectionFeatures.recipients`;
+  `OutboxItem.recipient`, dropped when the item is sent elsewhere or MatPaper has it no longer), the MatPaper. Photos are cut and straightened as scans; Files
   go as they are, but for pictures MatPaper does not read, or not upright (HEIC and GIF → JPEG; a JPEG with an EXIF orientation, which MatPaper passes over, is
   turned; a TIFF stays, for its other pages: `Shared/UploadFile.swift`, also of the share extension, which also names every file
   that could not be taken and refuses for a library what it cannot show: archives). Names and titles go to MatPaper in NFC (`Outbox.whole`): its search takes
@@ -253,7 +264,8 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   `NASAccount.split`, nil for one that cannot be: SMBClient ends the app on it –, share, folder of the library, user; the password in the keychain
   `password.<id>`) is a folder of ThixPaper's format (ThixPaper `docs/FORMAT.md`):
   `Shared/LibraryFormat.swift` reads it – `LibraryMeta` = MatPaper's `.matpaper.json` (names, never ids; read loosely), `LibraryManifest`,
-  `LibraryCatalog`, `LibraryNumberRanges` (`number-ranges.json`, only read; a sidecar with a number and no letters means ASN), `LibrarySearch` (the saved searches:
+  `LibraryCatalog`, `LibraryRecipients` (`recipients.json`, only its names are read; agreed with MatPaper Desktop 23.12.2026; the sidecar has `"recipient": "<name>"`, a saved search
+  `recipient` or `withoutRecipient`; sidecars an app without recipients has read are read once more, those since 23.12.2026: `LibraryFile.isComplete`), `LibraryNumberRanges` (`number-ranges.json`, only read; a sidecar with a number and no letters means ASN), `LibrarySearch` (the saved searches:
   their `scope` becomes `DocumentFilter.part`, one this app does not know is not offered, every tag counts, a name that is gone finds nothing), `LibraryFile` → `PaperDocument` (the number = FNV-1a of the path, `LibraryID`; `path` set;
   `canEdit`/`isOwner` false), `LibraryLayout` (Eingang, `.thixpaper/cache/<xx>/<hash>.png|.text.json`, ThixPaper's document types, what a walk skips).
   `NAS/NASShare.swift` (SMBClient, app + share extension): paths of the library, `scan(known:)` walks every folder and reads a sidecar only when its
@@ -261,7 +273,7 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   no other one, and what is known of it stays; a connection that breaks off ends the
   walk; a file without a sidecar waits in the inbox, wherever it lies, `LibraryFile.isPending`), `putIntoInbox` = the file under a free name in `Eingang/` (written as
   `.part`, renamed) plus a sidecar with `version`, `token`, the
-  title, `reviewed: false`, `contentHash` (SHA-256), `generator` "MatPaper iOS <version>" – no date, correspondent or type, so ThixPaper still fills it
+  title, the `recipient` chosen, `reviewed: false`, `contentHash` (SHA-256), `generator` "MatPaper iOS <version>" – no date, correspondent or type, so ThixPaper still fills it
   from the text (it fills only an untouched inbox document); `token` = the id of the queue's item, so an attempt that broke off is completed, never made
   a second document (`again`). `NASProbe` lists shares and folders and reads `library.json` for the setup; the first contact is tried again for 10 s while
   iOS asks about the local network and keeps the app out (`firstContact`). **What it writes is whole or not at all** – a
@@ -325,8 +337,8 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   `~/matpaper-mobile-test` (`docker compose`, image `ghcr.io/real-ttx/matpaper:latest`, http://10.10.238.204:14840, invented letters only);
   `node scripts/test-token.mjs http://10.10.238.204:14840 --seed` sets it up (admin@example.com / Start12345, archive numbers on – the eight filed
   letters carry ASN 00001 – 00008 –, a storage location "Archiv",
-  eleven drawn letters – eight filed, three in the inbox (the Quittung's letterhead and web address make MatPaper suggest two new names – once the
-  tour made "Bäckerei Sonnenschein GmbH", it is the existing one –; the Abschlagsplan gets the Stadtwerke by itself; a letter missing by its file name is uploaded again, so a changed letter is deleted on the test MatPaper and seeded anew) – and, for an administrator with `tasks`, two import rules ("Scanner Flur" on `/data/scanner`, "Rechnungen Postfach" switched off on an invented server) and the backup "Nachts sichern", each run once) and prints the key of a device sign-in – keep it in the scratchpad, never print or commit it.
+  three recipients with a tag each, eleven drawn letters – eight filed, three in the inbox (the Quittung's letterhead and web address make MatPaper suggest two new names – once the
+  tour made "Bäckerei Sonnenschein GmbH", MatPaper enters it by itself (1.0.228) and suggests only the other name –; the Abschlagsplan gets the Stadtwerke by itself; a letter missing by its file name is uploaded again, so a changed letter is deleted on the test MatPaper and seeded anew) – and, for an administrator with `tasks`, two import rules ("Scanner Flur" on `/data/scanner`, "Rechnungen Postfach" switched off on an invented server) and the backup "Nachts sichern", each run once) and prints the key of a device sign-in – keep it in the scratchpad, never print or commit it.
   DEBUG hooks (`Shared/Account.swift`, `App/Scanner.swift`): `MATPAPER_SERVER` + `MATPAPER_TOKEN` = the connection `test-matpaper` (`MATPAPER_KEEP=1`
   saves it for the extensions; a start that names its connections leaves out those of the tests an earlier one kept), `MATPAPER_RESET=1` (nothing connected; a sign-in kept in memory), `MATPAPER_APPEARANCE=dark|light`,
   `MATPAPER_FAKE_CAMERA=1` (the simulated camera of the scanner; `slow`: a page takes five seconds), `MATPAPER_FAKE_SCAN=1` (Scan gives two drawn pages
@@ -338,6 +350,9 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   document, QuickLook, the editor, a tag found by typing (11b, 11c) and by browsing (12a), the inbox and its review (21: "1 von 3", down to the next; writing: 21a the bakery suggested, 21b taken – checked, named under "Übernehmen legt es so ab" –, tapped again = put back), the tab Scannen → the scanner takes two sheets by itself → the upload sheet
   with the title read → the page editor and its preview → upload → the queue → the confirm editor → a swipe "Löschen und sperren" → the question (cancelled) → the review of the scan: no Ignorieren (it is staged), Löschen und sperren in the bar → the next document with its line (22) →
   gone: it WRITES – a blocked scan stays on the test MatPaper's blocklist), then the tab Aufgaben (70 rules, 71 a rule – run now when writing –, 72 the history, 73 a log, 74 the exports); `test3TourDark` (the same without writing), `test4Widgets` (the gallery light and dark). Screenshots in `docs/images/` (none that shows the address of a server: the sign-in code and the settings stay out of the docs).
+  `SCREENSHOT_CLASS=RecipientScreenshotTests` (r01 – r35, both devices, German or English) walks through everything about recipients on the seeded test MatPaper – two companies and a
+  family, one letter with the address, one with only a name (a guess), one without – and puts back what it chooses; `test5Library` does the same in a library whose documents have recipients (the folder `Empfaenger` of the test NAS, a
+  copy of `Familienablage`) and leaves a scan in its Eingang. Logic: `RecipientTests`, live: `testAScanAndItsRecipient`.
   `SCREENSHOT_CLASS=ScanSafetyTests` (80 – 92, on an iPhone and on an iPad) needs no server (a NAS nobody can reach, the drawn pages, the simulated
   camera): the upload sheet and the queue ask before anything goes, a scan outlives the end of the app – also in the middle of the scanner – and its
   connection. Its logic in the unit tests: `ScanDraftTests`, `OutboxFolderTests`, `UploadFileTests`, `LibraryShareTests`.

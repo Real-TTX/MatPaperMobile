@@ -42,6 +42,7 @@ struct PaperMe: Codable, Equatable, Sendable {
         case webView = "web-view"
         case tasks
         case numberRanges = "number-ranges"
+        case recipients, reasons
     }
 
     /// An administrator whose MatPaper has the imports, exports and their history in the API (`/api/v1/tasks`).
@@ -92,6 +93,8 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     var added: String?
     var modified: String?
     var correspondent: Named?
+    /// For whom it is: one of the companies or persons of the archive (feature `recipients`).
+    var recipient: Named?
     var documentType: Named?
     var project: Named?
     var tags: [Named]?
@@ -176,11 +179,34 @@ struct Suggestions: Codable, Sendable {
     let existingCorrespondent: Named?
     let archiveSerialNumber: Int64?
     var archiveNumberPrefix: String?
+    /// What the fields of the document were recognised by (feature `reasons`).
+    var reasons: [FieldReason]?
 
     var archiveNumber: ArchiveNumber? { archiveSerialNumber.map { ArchiveNumber(archiveNumberPrefix, $0) } }
 }
 
-/// An entry of the names (correspondents, tags, document types, projects) with the number of documents.
+/// What a field of a document was recognised by. The words are MatPaper's; a later one may know more of them.
+struct FieldReason: Codable, Hashable, Sendable {
+    /// `recipient`, `correspondent`, `type`, `date`, `title`, `amount`, `number`, `due`, `project`, `location` or `tag:3` (the tag with that id).
+    let field: String
+    /// `user`, `import`, `einvoice`, `marks`, `text`, `learned`, `ai`, `preset`.
+    let source: String
+    /// `vat`, `iban`, `name`, `similar` …
+    var kind: String?
+    /// The piece of the document it was recognised by.
+    var value: String?
+    /// A guess worth a second look.
+    var unsure: Bool?
+    /// A person saw it and left it as it is.
+    var confirmed: Bool?
+    /// `learned`: how many documents speak for it, and which identifiers they share (`iban`, `vat` …).
+    var count: Int?
+    var identifiers: [String]?
+    /// `preset`: whose preset it is.
+    var recipient: Named?
+}
+
+/// An entry of the names (correspondents, recipients, tags, document types, projects) with the number of documents.
 struct NameEntry: Codable, Hashable, Identifiable, Sendable {
     let id: Int64
     let name: String
@@ -192,6 +218,8 @@ struct NameEntry: Codable, Hashable, Identifiable, Sendable {
 
 enum NameList: String, CaseIterable, Sendable {
     case correspondents
+    /// feature `recipients`
+    case recipients
     case tags
     case documentTypes = "document-types"
     case projects
@@ -270,6 +298,9 @@ struct DocumentFilter: Codable, Hashable, Sendable {
     /// Nil: everything that is filed.
     var part: Part?
     var correspondents: [Named] = []
+    var recipients: [Named] = []
+    /// Those without a recipient – beside the ones of the `recipients` chosen.
+    var withoutRecipient = false
     var type: Named?
     var tags: [Named] = []
     var allTags = false
@@ -291,7 +322,7 @@ struct DocumentFilter: Codable, Hashable, Sendable {
 
     var isEmpty: Bool { activeCount == 0 }
     var activeCount: Int {
-        [part != nil, !correspondents.isEmpty, type != nil, !tags.isEmpty, project != nil, firstDay != nil || lastDay != nil].filter { $0 }.count
+        [part != nil, !correspondents.isEmpty, !recipients.isEmpty || withoutRecipient, type != nil, !tags.isEmpty, project != nil, firstDay != nil || lastDay != nil].filter { $0 }.count
     }
 
     /// The parameters of the list (`view=web`: what the browser shows) – `review` is the list: the archive, the inbox, the ignored, the trash.
@@ -302,6 +333,8 @@ struct DocumentFilter: Codable, Hashable, Sendable {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty { items.append(URLQueryItem(name: "q", value: trimmed)) }
         for correspondent in correspondents { items.append(URLQueryItem(name: "correspondent", value: String(correspondent.id))) }
+        for recipient in recipients { items.append(URLQueryItem(name: "recipient", value: String(recipient.id))) }
+        if withoutRecipient { items.append(URLQueryItem(name: "recipient", value: "none")) }
         if let type { items.append(URLQueryItem(name: "type", value: String(type.id))) }
         for tag in tags { items.append(URLQueryItem(name: "tag", value: String(tag.id))) }
         if allTags && tags.count > 1 { items.append(URLQueryItem(name: "tagMatch", value: "all")) }

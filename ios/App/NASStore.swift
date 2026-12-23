@@ -12,6 +12,7 @@ final class NASStore: DocumentSource {
     struct Snapshot: Codable, Sendable {
         var manifest: LibraryManifest?
         var catalog: LibraryCatalog?
+        var recipients: [LibraryCatalog.Entry]?
         var numberRanges: [NumberRange]?
         var searches: [LibrarySearch] = []
         var files: [LibraryFile] = []
@@ -172,7 +173,8 @@ final class NASStore: DocumentSource {
                 // the list of blocked contents, should a change of this iPhone have broken off in the middle
                 _ = try? await share.putBack(LibraryLayout.blocklist)
                 // the walk comes last: a connection that broke off before it ends it too, and nothing is taken away because it could not be read
-                return (await share.manifest(), await share.catalog(), await share.searches(), await share.numberRanges(), try await share.scan(known: known))
+                return (await share.manifest(), await share.catalog(), await share.searches(), await share.numberRanges(), await share.recipients(),
+                        try await share.scan(known: known))
             }
             let old = snapshot
             var next = snapshot
@@ -180,11 +182,12 @@ final class NASStore: DocumentSource {
             next.catalog = found.1 ?? snapshot.catalog
             next.searches = found.2
             next.numberRanges = found.3
-            next.files = found.4
+            next.recipients = found.4 ?? snapshot.recipients
+            next.files = found.5
             next.refreshed = Date()
             snapshot = next
             // most of the time nothing changed: the lists stay as they are
-            if next.files != old.files || next.catalog != old.catalog { rebuild() }
+            if next.files != old.files || next.catalog != old.catalog || next.recipients != old.recipients { rebuild() }
             status = .idle
             isReached = true
             pictureRound += 1
@@ -251,7 +254,9 @@ final class NASStore: DocumentSource {
         lists.types = entries(snapshot.catalog?.documentTypes, metas.map(\.documentType))
         lists.tags = entries(snapshot.catalog?.tags, metas.flatMap(\.tags))
         lists.projects = entries(snapshot.catalog?.projects, metas.map(\.project))
+        lists.recipients = entries(snapshot.recipients, metas.map(\.recipient))
         names = lists
+        if !isForgotten { ConnectionFeatures.save(recipients: lists.recipients.map(\.named), for: connection.id) }
         reindex()
     }
 
@@ -321,6 +326,8 @@ final class NASStore: DocumentSource {
         }
         filter.text = saved.text ?? ""
         filter.correspondents = ((saved.correspondents ?? []) + [saved.correspondent].compactMap { $0 }).compactMap { find(names.correspondents, $0) }
+        filter.recipients = [find(names.recipients, saved.recipient)].compactMap { $0 }
+        filter.withoutRecipient = saved.withoutRecipient == true
         filter.type = find(names.types, saved.documentType ?? saved.documentTypes?.first)
         filter.tags = (saved.tags ?? []).compactMap { find(names.tags, $0) }
         filter.allTags = true
@@ -447,8 +454,12 @@ struct NameLists {
     var types: [NameEntry] = []
     var tags: [NameEntry] = []
     var projects: [NameEntry] = []
+    /// Empty: nobody has set up any, and no page says a word about them.
+    var recipients: [NameEntry] = []
 }
 
 extension PaperStore {
-    var nameLists: NameLists { NameLists(isKnown: refreshed != nil, correspondents: correspondents, types: types, tags: tags, projects: projects) }
+    var nameLists: NameLists {
+        NameLists(isKnown: refreshed != nil, correspondents: correspondents, types: types, tags: tags, projects: projects, recipients: recipients)
+    }
 }

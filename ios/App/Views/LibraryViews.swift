@@ -333,7 +333,7 @@ struct LibraryDocumentView: View {
                 LabeledContent("Title", value: document.title)
                 LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? "–")
                 // each name opens the documents of the library that have it
-                FilingLinks(document: document) { filter, title in
+                FilingLinks(document: document, showsRecipient: !store.names.recipients.isEmpty) { filter, title in
                     LibraryResultsView(store: store, filter: filter, title: title)
                 }
                 if let number = document.archiveNumber {

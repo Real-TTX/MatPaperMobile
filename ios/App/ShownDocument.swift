@@ -10,6 +10,8 @@ final class ShownDocument {
     private let pause: Duration
     var document: PaperDocument
     private(set) var suggestions: Suggestions?
+    /// What the fields of a document that waits were recognised by.
+    private(set) var reasons: DocumentReasons
     /// The document before a suggestion was taken: a second tap on a taken suggestion puts its field back to this.
     private(set) var original: PaperDocument
     /// The page is in sight. What it has begun goes on without it, but nobody waits for the result any more.
@@ -21,6 +23,7 @@ final class ShownDocument {
         self.pause = pause
         self.document = document
         original = document
+        reasons = DocumentReasons(nil, about: document)
     }
 
     /// The document and MatPaper's suggestions, taken over together: the end of the reading ends the task that asks for it (`follow`), and with a document alone
@@ -31,9 +34,11 @@ final class ShownDocument {
             let shown = document
             guard let fresh = try? await api.document(shown.id) else { return }
             var suggestions = suggestions
+            var reasons = fresh.isPending ? reasons : DocumentReasons(nil, about: fresh)
             // while it reads there are none yet
-            if fresh.isPending, !fresh.isReading, store.me?.hasInbox == true {
-                suggestions = (try? await api.suggestions(fresh.id)) ?? suggestions
+            if fresh.isPending, !fresh.isReading, store.me?.hasInbox == true, let read = try? await api.suggestions(fresh.id) {
+                suggestions = read
+                reasons = DocumentReasons(read.reasons, about: fresh)
             }
             guard !Task.isCancelled else { return }
             // changed on this page meanwhile, a suggestion taken: this answer is older than that
@@ -41,6 +46,7 @@ final class ShownDocument {
             let isUntouched = document.correspondent?.id == original.correspondent?.id && document.archiveNumber == original.archiveNumber
             document = fresh
             self.suggestions = suggestions
+            self.reasons = reasons
             if isUntouched { original = fresh }
             store.finishedReading(fresh)
             return

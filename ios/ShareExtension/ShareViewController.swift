@@ -128,7 +128,7 @@ final class ShareModel {
         do {
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
             _ = try await NASShare.with(account) { share in
-                try await share.putIntoInbox(Outbox.file(of: item), name: item.fileName, title: item.title, token: item.id, again: item.attempts > 1,
+                try await share.putIntoInbox(Outbox.file(of: item), name: item.fileName, title: item.title, recipient: item.recipient?.name, token: item.id, again: item.attempts > 1,
                                              generator: "MatPaper iOS \(version)")
             }
             return Outbox.Outcome(state: .done, result: "created")

@@ -291,6 +291,12 @@ struct ActiveFilters: View {
                 ForEach(filter.correspondents) { correspondent in
                     chip(correspondent.name, symbol: "person") { filter.correspondents.removeAll { $0.id == correspondent.id } }
                 }
+                ForEach(filter.recipients) { recipient in
+                    chip(recipient.name, symbol: NameKind.recipient.symbol) { filter.recipients.removeAll { $0.id == recipient.id } }
+                }
+                if filter.withoutRecipient {
+                    chip(String(localized: "No recipient"), symbol: NameKind.recipient.symbol) { filter.withoutRecipient = false }
+                }
                 if let type = filter.type {
                     chip(type.name, symbol: "doc") { filter.type = nil }
                 }
@@ -374,6 +380,17 @@ struct FilterSheet: View {
                                    selection: chosen(\.correspondents), multiple: true, isKnown: names.isKnown)
                     } label: {
                         LabeledContent("Correspondents", value: draft.correspondents.map(\.name).joined(separator: ", "))
+                    }
+                    if !names.recipients.isEmpty || !draft.recipients.isEmpty || draft.withoutRecipient {
+                        NavigationLink {
+                            NamePicker(title: String(localized: "Recipients"), entries: names.recipients, selection: chosen(\.recipients), multiple: true,
+                                       isKnown: names.isKnown)
+                        } label: {
+                            LabeledContent("Recipients", value: draft.recipients.map(\.name).joined(separator: ", "))
+                        }
+                        .accessibilityIdentifier("filterRecipients")
+                        Toggle("No recipient", isOn: $draft.withoutRecipient)
+                            .accessibilityIdentifier("filterWithoutRecipient")
                     }
                     NavigationLink {
                         NamePicker(title: String(localized: "Document type"), entries: names.types, selection: single(\.type), multiple: false,

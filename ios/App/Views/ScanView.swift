@@ -356,7 +356,7 @@ struct UploadSource: Identifiable {
     }
 }
 
-/// Before the upload: the pages, the title (read from the first page on the device), which MatPaper. The pages of a scan are nowhere else: the sheet goes only
+/// Before the upload: the pages, the title (read from the first page on the device), for whom it is, which MatPaper. The pages of a scan are nowhere else: the sheet goes only
 /// with its buttons then, and "Abbrechen" asks before it throws them away.
 struct UploadSheet: View {
     @Environment(AppModel.self) private var model
@@ -370,6 +370,8 @@ struct UploadSheet: View {
     private let isSingle: Bool
     @State var connectionID: String
     @State private var title = ""
+    /// Nil: MatPaper finds out for whom it is.
+    @State private var recipient: Int64?
     @State private var reading = false
     @State private var saving = false
     @State private var error: String?
@@ -468,6 +470,13 @@ struct UploadSheet: View {
                     }
                 }
 
+                let recipients = ConnectionFeatures.recipients(connectionID)
+                if !recipients.isEmpty {
+                    Section {
+                        RecipientPicker(entries: recipients, none: String(localized: "Automatic"), selection: $recipient)
+                    }
+                }
+
                 if model.connections.count > 1 {
                     Section {
                         Picker("Library", selection: $connectionID) {
@@ -506,6 +515,8 @@ struct UploadSheet: View {
                 }
             }
             .interactiveDismissDisabled(draft != nil || saving)
+            // each connection has recipients of its own
+            .onChange(of: connectionID) { recipient = nil }
             .task { await draft?.drawPreviews() }
             .task { await suggest() }
             .sheet(item: $editing) { page in
@@ -573,6 +584,7 @@ struct UploadSheet: View {
         error = nil
         let connectionID = connectionID
         let title = takesTitle && isSingle ? title : nil
+        let recipient = ConnectionFeatures.recipients(connectionID).first { $0.id == recipient }
         Task {
             defer {
                 saving = false
@@ -586,12 +598,14 @@ struct UploadSheet: View {
                     // the queue moved it away, unless something went wrong
                     defer { try? FileManager.default.removeItem(at: pdf) }
                     try await Task.detached(priority: .userInitiated) { try ScanPDF.make(pages, to: pdf) }.value
-                    try UploadService.shared.add(file: pdf, fileName: Outbox.scanName(draft.created), connectionID: connectionID, title: title, move: true)
+                    try UploadService.shared.add(file: pdf, fileName: Outbox.scanName(draft.created), connectionID: connectionID, title: title, recipient: recipient,
+                                                 move: true)
                     // it is in the queue now: its pages are not needed any more
                     draft.discard()
                 } else {
                     for file in files {
-                        try UploadService.shared.add(file: file, fileName: file.lastPathComponent, connectionID: connectionID, title: title, move: true)
+                        try UploadService.shared.add(file: file, fileName: file.lastPathComponent, connectionID: connectionID, title: title, recipient: recipient,
+                                                     move: true)
                         // one that is in the queue does not go into it a second time when another one fails
                         files.removeAll { $0 == file }
                     }

@@ -195,11 +195,11 @@ final class ScreenshotTests: XCTestCase {
         if writes {
             // MatPaper's suggestions (user 11.12.2026: a tapped one must show it was chosen): the Quittung's letterhead suggests the bakery – a
             // tap takes it (checked, and "Übernehmen legt es so ab" names it), a second tap puts it back (made once, it is MatPaper's correspondent
-            // from then on: the next run finds it as the existing one). The Abschlagsplan gets the Stadtwerke by itself: nothing to suggest there.
+            // from then on, which it enters by itself since 1.0.228: the name in its web address is suggested then). The Abschlagsplan gets the Stadtwerke by itself: nothing to suggest there.
             app.buttons["reviewPrevious"].tap()
             expectation(for: NSPredicate(format: "label BEGINSWITH '1 von'"), evaluatedWith: position)
             waitForExpectations(timeout: 5)
-            let bakery = app.buttons.matching(NSPredicate(format: "identifier == 'suggestion' AND label CONTAINS 'Sonnenschein GmbH'")).firstMatch
+            let bakery = app.buttons.matching(NSPredicate(format: "identifier == 'suggestion' AND label CONTAINS 'Sonnenschein'")).firstMatch
             var steps = 0
             while !bakery.waitForExistence(timeout: 4) && steps < 2 {
                 app.buttons["reviewNext"].tap()
@@ -216,14 +216,15 @@ final class ScreenshotTests: XCTestCase {
             bakery.tap()
             expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: bakery)
             waitForExpectations(timeout: 10)
-            let outcome = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'outcomeCorrespondent' AND label CONTAINS 'Sonnenschein'")).firstMatch
+            let name = bakery.label.components(separatedBy: CharacterSet(charactersIn: ",\n"))[0]
+            let outcome = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'outcomeCorrespondent' AND label CONTAINS %@", name)).firstMatch
             XCTAssertTrue(outcome.waitForExistence(timeout: 5), "what confirming files names the correspondent taken")
             sleep(1)
             shot(app, "21b-inbox-suggestion-taken")
             bakery.tap()
             expectation(for: NSPredicate(format: "isSelected == false"), evaluatedWith: bakery)
             waitForExpectations(timeout: 10)
-            XCTAssertFalse(outcome.exists, "a second tap puts the correspondent back")
+            XCTAssertTrue(outcome.waitForNonExistence(timeout: 5), "a second tap puts the correspondent back")
         }
         app.navigationBars.buttons.element(boundBy: 0).tap()
 

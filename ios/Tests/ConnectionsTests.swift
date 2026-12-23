@@ -136,6 +136,7 @@ final class ConnectionsTests: XCTestCase {
         Connections.currentID = home.id
         Connections.setToken("mp_test", for: home.id)
         ConnectionFeatures.save(me, for: home.id)
+        ConnectionFeatures.save(recipients: [Named(id: 1, name: "Firma A")], for: home.id)
         let model = start()
         XCTAssertNotNil(Connections.account(home))
         XCTAssertTrue(ConnectionFeatures.takesTitle(home.id))
@@ -145,6 +146,7 @@ final class ConnectionsTests: XCTestCase {
         XCTAssertEqual(model.currentID, office.id)
         XCTAssertNil(Connections.account(home))
         XCTAssertFalse(ConnectionFeatures.takesTitle(home.id))
+        XCTAssertEqual(ConnectionFeatures.recipients(home.id), [])
     }
 
     /// A list this version cannot read – a later one wrote it – is kept aside when a new one takes its place.

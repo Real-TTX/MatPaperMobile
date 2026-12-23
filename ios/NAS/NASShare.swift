@@ -228,7 +228,7 @@ final class NASShare: @unchecked Sendable {
                 if let sidecar = sidecars[(entry.name + LibraryLayout.sidecarSuffix).lowercased()] {
                     let old = known[path]
                     file.sidecarModified = sidecar.modified
-                    if let old, LibraryFile.isSame(old.sidecarModified, sidecar.modified), old.meta?.isComplete == true {
+                    if let old, LibraryFile.isSame(old.sidecarModified, sidecar.modified), old.isComplete {
                         file.meta = old.meta
                     } else {
                         do {
@@ -266,6 +266,12 @@ final class NASShare: @unchecked Sendable {
     func catalog() async -> LibraryCatalog? {
         guard let data = try? await read(LibraryLayout.catalog) else { return nil }
         return try? JSONDecoder().decode(LibraryCatalog.self, from: data)
+    }
+
+    /// The recipients of the library; nil: it has no such list, or it cannot be read now.
+    func recipients() async -> [LibraryCatalog.Entry]? {
+        guard let data = try? await read(LibraryLayout.recipients) else { return nil }
+        return try? JSONDecoder().decode(LibraryRecipients.self, from: data).recipients
     }
 
     func numberRanges() async -> [NumberRange]? {
@@ -350,7 +356,8 @@ final class NASShare: @unchecked Sendable {
 
     /// A scan into the inbox: the file under a free name in `Eingang/`, and its sidecar (title, not reviewed); answers the path. One scan stays one document
     /// however often it is sent: `token` is the same each time, `again` says that there was an attempt before – what that one left is only completed.
-    func putIntoInbox(_ file: URL, name: String, title: String?, token: String = UUID().uuidString.lowercased(), again: Bool = false, generator: String,
+    func putIntoInbox(_ file: URL, name: String, title: String?, recipient: String? = nil, token: String = UUID().uuidString.lowercased(),
+                      again: Bool = false, generator: String,
                       progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let name = name.precomposedStringWithCanonicalMapping
         if let refusal = UploadFile.libraryRefusal(of: name) { throw NASError(kind: .message, detail: refusal) }
@@ -403,7 +410,8 @@ final class NASShare: @unchecked Sendable {
                 throw NASError.from(error)
             }
         }
-        let sidecar = LibraryMeta.inboxSidecar(title: title, originalFileName: name, contentHash: scan.hash, token: token, generator: generator)
+        let sidecar = LibraryMeta.inboxSidecar(title: title, recipient: recipient, originalFileName: name, contentHash: scan.hash, token: token,
+                                               generator: generator)
         try await write(sidecar, to: target + LibraryLayout.sidecarSuffix)
         return target
     }

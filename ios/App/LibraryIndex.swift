@@ -12,7 +12,8 @@ struct LibraryIndex: Sendable {
 
     init(_ documents: [PaperDocument], texts: [String: String]) {
         entries = documents.map { document in
-            let words = [document.title, document.correspondent?.name ?? "", document.documentType?.name ?? "", document.fileName ?? "",
+            let words = [document.title, document.correspondent?.name ?? "", document.recipient?.name ?? "", document.documentType?.name ?? "",
+                         document.fileName ?? "",
                          document.tagList.map(\.name).joined(separator: " "), document.archiveSerialNumber.map(String.init) ?? "",
                          document.contentHash.flatMap { texts[$0] } ?? ""]
             return Entry(document: document, words: Self.letters(words.joined(separator: " ")))

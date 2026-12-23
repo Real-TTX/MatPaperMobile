@@ -52,8 +52,8 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
 
     /// Puts a file into the queue; `resume` sends it – once all files chosen are in. Throws when it could not be kept there: the file is where it was then.
     @discardableResult
-    func add(file: URL, fileName: String, connectionID: String, title: String?, move: Bool) throws -> OutboxItem {
-        let item = try Outbox.add(file: file, fileName: fileName, connectionID: connectionID, title: title, move: move)
+    func add(file: URL, fileName: String, connectionID: String, title: String?, recipient: Named? = nil, move: Bool) throws -> OutboxItem {
+        let item = try Outbox.add(file: file, fileName: fileName, connectionID: connectionID, title: title, recipient: recipient, move: move)
         notify()
         return item
     }
@@ -102,6 +102,8 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
     func send(_ id: String, to connection: Connection) {
         Outbox.set(id) {
             $0.connectionID = connection.id
+            // the recipients of one place are none of another's
+            if $0.target != OutboxTarget(connection) { $0.recipient = nil }
             $0.target = OutboxTarget(connection)
             // what is still on its way to the first place says nothing about it any more
             $0.attempts += 1
@@ -261,7 +263,7 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
         do {
             let file = Outbox.file(of: item)
             _ = try await NASShare.with(account) { share in
-                try await share.putIntoInbox(file, name: item.fileName, title: item.title, token: item.id, again: item.attempts > 1,
+                try await share.putIntoInbox(file, name: item.fileName, title: item.title, recipient: item.recipient?.name, token: item.id, again: item.attempts > 1,
                                              generator: Self.generator) { fraction in
                     Task { @MainActor in UploadQueue.shared.progress[item.id] = fraction }
                 }
@@ -314,9 +316,11 @@ final class UploadService: NSObject, URLSessionDataDelegate, @unchecked Sendable
         }
         let outcome = Outbox.answer(task.response, data: data)
         // also when only a part of an archive arrived: that part is in the inbox
-        if let item = end(attempt, { outcome.write(into: &$0) }), outcome.documentID != nil {
+        let item = end(attempt) { outcome.write(into: &$0) }
+        if let item, outcome.documentID != nil {
             Task { @MainActor in self.onFinished?(item) }
         }
+        if outcome.refusesRecipient, item?.state == .waiting { scheduleRetry(in: 1) }
         if outcome.state == .waiting, !outcome.needsSignIn { scheduleRetry() }
     }
 

@@ -15,6 +15,7 @@ enum LibraryLayout {
     static let manifest = ".thixpaper/library.json"
     static let catalog = ".thixpaper/catalog.json"
     static let numberRanges = ".thixpaper/number-ranges.json"
+    static let recipients = ".thixpaper/recipients.json"
     static let searches = ".thixpaper/searches"
     static let trash = ".thixpaper/trash"
     static let blocklist = ".thixpaper/blocklist.json"
@@ -79,6 +80,10 @@ struct LibraryMeta: Codable, Hashable, Sendable {
     var date: String?
     var documentType: String?
     var correspondent: String?
+    /// For whom the document is.
+    var recipient: String?
+    /// Read by a version of this app that looks for a recipient.
+    var knowsRecipient: Bool?
     var project: String?
     var tags: [String] = []
     var reviewed = false
@@ -95,8 +100,11 @@ struct LibraryMeta: Codable, Hashable, Sendable {
     var currency: String?
     var dueDate: String?
 
-    /// An older version of this app read the number without the letters of its range: that file is read once more.
-    var isComplete: Bool { archiveSerialNumber == nil || archiveNumberPrefix != nil }
+    /// An older version of this app read the number without the letters of its range.
+    fileprivate var hasWholeNumber: Bool { archiveSerialNumber == nil || archiveNumberPrefix != nil }
+
+    /// No program wrote a recipient into a sidecar before that (MatPaper 1.0.228, 23.12.2026).
+    fileprivate static let firstRecipient = Date(timeIntervalSince1970: 1_798_012_800)
 
     /// Nil when the text is no sidecar (no object, broken JSON).
     static func parse(_ data: Data) -> LibraryMeta? {
@@ -124,6 +132,8 @@ struct LibraryMeta: Codable, Hashable, Sendable {
         meta.date = day("documentDate")
         meta.documentType = text("documentType")
         meta.correspondent = text("correspondent")
+        meta.recipient = text("recipient")
+        meta.knowsRecipient = true
         meta.project = text("project")
         var seen = Set<String>()
         meta.tags = (object["tags"]?.array ?? []).compactMap { $0.string?.trimmingCharacters(in: .whitespaces) }
@@ -143,9 +153,9 @@ struct LibraryMeta: Codable, Hashable, Sendable {
         return meta
     }
 
-    /// The sidecar of a scan the phone puts into `Eingang/`: version 1, a token of its own, the title (when given), not reviewed – no date, correspondent or
-    /// type, so MatPaper Desktop still makes its suggestions from the text (it fills only an untouched inbox document).
-    static func inboxSidecar(title: String?, originalFileName: String, contentHash: String, token: String = UUID().uuidString.lowercased(),
+    /// The sidecar of a scan the phone puts into `Eingang/`: version 1, a token of its own, the title and the recipient (when given), not reviewed – no date,
+    /// correspondent or type, so MatPaper Desktop still makes its suggestions from the text (it fills only an untouched inbox document, and leaves the recipient).
+    static func inboxSidecar(title: String?, recipient: String? = nil, originalFileName: String, contentHash: String, token: String = UUID().uuidString.lowercased(),
                              generator: String, now: Date = Date()) -> Data {
         var object: [String: JSONValue] = [
             "version": .int(1),
@@ -160,6 +170,9 @@ struct LibraryMeta: Codable, Hashable, Sendable {
         ]
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             object["title"] = .string(title)
+        }
+        if let recipient = recipient?.trimmingCharacters(in: .whitespacesAndNewlines), !recipient.isEmpty {
+            object["recipient"] = .string(recipient)
         }
         return JSONValue.object(object).encoded()
     }
@@ -197,6 +210,12 @@ struct LibraryCatalog: Codable, Equatable, Sendable {
     var projects: [Entry]?
 }
 
+/// `.thixpaper/recipients.json`: for whom the documents of the library are. Only the names count here; what they are recognised by is the computer's. A file of its
+/// own, as the number ranges have: an older program writes `catalog.json` whole and would drop them.
+struct LibraryRecipients: Codable, Sendable {
+    var recipients: [LibraryCatalog.Entry]
+}
+
 /// `.thixpaper/number-ranges.json`: the number ranges of the archive numbers, the default one first (no file: the one range ASN).
 struct LibraryNumberRanges: Codable, Sendable {
     var ranges: [NumberRange]
@@ -208,6 +227,9 @@ struct LibrarySearch: Codable, Hashable, Identifiable, Sendable {
         var text: String?
         var correspondents: [String]?
         var correspondent: String?
+        var recipient: String?
+        /// Only what has no recipient (`recipient` is empty then).
+        var withoutRecipient: Bool?
         var documentTypes: [String]?
         var documentType: String?
         var tags: [String]?
@@ -239,6 +261,12 @@ struct LibraryFile: Codable, Hashable, Sendable {
     var folder: String { (path as NSString).deletingLastPathComponent }
     /// In the inbox: in `Eingang/`, or nobody took it over yet – its metadata says so, or it has none (a file somebody copied into the library).
     var isPending: Bool { LibraryLayout.isInInbox(path) || meta?.reviewed != true }
+
+    /// Its metadata was read with everything this version of the app looks for, else its sidecar is read once more – unless it is too old to hold more.
+    var isComplete: Bool {
+        guard let meta, meta.hasWholeNumber else { return false }
+        return meta.knowsRecipient == true || (sidecarModified ?? .distantFuture) < LibraryMeta.firstRecipient
+    }
 
     /// Whether a file is still the one that was read: the NAS says a fraction of a second. A state an older version of this app kept has only whole seconds, which
     /// stand for any time around them – or it would read a whole library again.
@@ -276,7 +304,7 @@ extension LibraryFile {
         }
         let stamp = ISO8601DateFormatter.withFraction.string(from: modified)
         var document = PaperDocument(id: LibraryID.of(path), title: title, date: meta?.date, added: stamp, modified: stamp,
-                                     correspondent: named(meta?.correspondent), documentType: named(meta?.documentType), project: named(meta?.project),
+                                     correspondent: named(meta?.correspondent), recipient: named(meta?.recipient), documentType: named(meta?.documentType), project: named(meta?.project),
                                      tags: (meta?.tags ?? []).map { Named(id: LibraryID.name($0), name: $0, color: colors[$0.lowercased()]) },
                                      review: isPending ? "pending" : "reviewed", archiveSerialNumber: meta?.archiveSerialNumber,
                                      archiveNumberPrefix: meta?.archiveNumberPrefix, fileName: name,

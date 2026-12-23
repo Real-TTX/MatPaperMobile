@@ -191,7 +191,7 @@ struct StatusBanner: View {
     }
 }
 
-/// A document in a list: its first page, title, correspondent and day, the tags, the amount.
+/// A document in a list: its first page, title, correspondent and day, for whom it is, the tags, the amount.
 struct DocumentRow: View {
     let document: PaperDocument
     let store: any DocumentSource
@@ -217,6 +217,12 @@ struct DocumentRow: View {
                 }
                 if isLarge { amount }
                 facts
+                if let recipient = document.recipient {
+                    Text("For \(recipient.name)")
+                        .font(.caption)
+                        .lineLimit(1)
+                        .modifier(RowText(.secondary))
+                }
                 if !document.tagList.isEmpty {
                     TagChips(tags: document.tagList, limit: 3)
                 }

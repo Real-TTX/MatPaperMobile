@@ -122,6 +122,61 @@ final class LiveMatPaperTests: XCTestCase {
         XCTAssertFalse(store.recent.contains { $0.id == id })
     }
 
+    /// The recipients of the seed: what one brings to a scan that waits, another one, confirmed as by the swipe, and the filter.
+    func testAScanAndItsRecipient() async throws {
+        await store.refresh()
+        let api = try XCTUnwrap(store.api)
+        try XCTSkipUnless(store.me?.has(.recipients) == true, "an older MatPaper")
+        func recipient(_ name: String) throws -> Named { try XCTUnwrap(store.recipients.first { $0.name.hasPrefix(name) }, "seed the test MatPaper").named }
+        let (craft, family) = (try recipient("Muster Handwerk"), try recipient("Familie Mustermann"))
+
+        let marker = "Test-Empfänger \(Int(Date().timeIntervalSince1970))"
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("\(marker).pdf")
+        #if DEBUG
+        try ScanPDF.make(FakeScan.images, to: pdf)
+        #endif
+        let item = try Outbox.add(file: pdf, fileName: "\(marker).pdf", connectionID: store.connection.id, title: marker, recipient: craft, move: true)
+        defer { Outbox.remove(item.id) }
+        let body = try Outbox.writeBody(of: item, sendTitle: true)
+        let (data, response) = try await PaperAPI.session.upload(for: api.uploadRequest(contentType: body.contentType), fromFile: body.url)
+        let id = try XCTUnwrap(Outbox.outcome(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)?.documentID)
+        var document = try await api.document(id)
+        for _ in 0..<60 where document.isReading {
+            try await Task.sleep(for: .seconds(1))
+            document = try await api.document(id)
+        }
+        XCTAssertEqual(document.recipient?.id, craft.id, "the choice before the upload")
+        XCTAssertTrue(document.tagList.contains { $0.name == "Handwerk" }, "\(document.tagList)")
+
+        let page = ShownDocument(document, store: store)
+        await page.reload()
+        XCTAssertTrue(page.reasons.ofTags(in: page.document).contains { $0.about == "Handwerk" && $0.reason.source == "preset" })
+        document = try await store.setRecipient(family.id, of: document)
+        XCTAssertEqual(document.tagList.map(\.name).filter { ["Handwerk", "Privat"].contains($0) }, ["Privat"], "the preset follows it")
+
+        document = try await store.confirm(document)
+        XCTAssertEqual(document.review, "reviewed")
+        XCTAssertEqual(document.recipient?.id, family.id)
+        document = try await store.setRecipient(craft.id, of: document)
+        XCTAssertTrue(document.tagList.contains { $0.name == "Privat" }, "in the archive nothing else changes")
+
+        func found(_ change: (inout DocumentFilter) -> Void) async throws -> Bool {
+            var filter = DocumentFilter()
+            filter.text = marker
+            change(&filter)
+            return try await api.documents(filter, web: true, page: 1, pageSize: 50).items.contains { $0.id == id }
+        }
+        let table: [(Bool, (inout DocumentFilter) -> Void)] = [
+            (true, { $0.recipients = [craft] }), (false, { $0.recipients = [family] }), (true, { $0.recipients = [family, craft] }),
+            (false, { $0.withoutRecipient = true }), (true, { $0.recipients = [craft]; $0.withoutRecipient = true }),
+        ]
+        for (index, (expected, change)) in table.enumerated() {
+            let isThere = try await found(change)
+            XCTAssertEqual(isThere, expected, "filter \(index)")
+        }
+        try await store.delete(document, block: false)
+    }
+
     func testIgnoredAndBackIntoTheInbox() async throws {
         await store.refresh()
         let api = try XCTUnwrap(store.api)

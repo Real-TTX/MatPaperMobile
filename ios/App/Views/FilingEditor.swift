@@ -16,6 +16,8 @@ struct FilingDraft: Equatable {
         set { day = PaperDate.text(newValue) }
     }
     var correspondent: [NameChoice]
+    /// The id of the recipient: they are made in the browser.
+    var recipient: Int64?
     var type: [NameChoice]
     var project: [NameChoice]
     var tags: [NameChoice]
@@ -41,6 +43,7 @@ struct FilingDraft: Equatable {
         hasDate = day != nil
         self.day = PaperDate.text(day ?? Date())
         correspondent = document.correspondent.map { [.existing($0)] } ?? []
+        recipient = document.recipient?.id
         type = document.documentType.map { [.existing($0)] } ?? []
         project = document.project.map { [.existing($0)] } ?? []
         tags = document.tagList.map(NameChoice.existing)
@@ -95,6 +98,7 @@ struct FilingDraft: Equatable {
             }
         }
         single("correspondent", correspondent, base.correspondent)
+        if recipient != base.recipient?.id { change.set("recipient", recipient.map(JSONValue.int) ?? .null) }
         single("type", type, base.documentType)
         single("project", project, base.project)
 
@@ -135,9 +139,17 @@ struct FilingDraft: Equatable {
         if title != opened.title { draft.title = title }
         if hasDate != opened.hasDate || day != opened.day { (draft.hasDate, draft.day) = (hasDate, day) }
         if correspondent != opened.correspondent { draft.correspondent = correspondent }
+        if recipient != opened.recipient { draft.recipient = recipient }
         if type != opened.type { draft.type = type }
         if project != opened.project { draft.project = project }
-        if tags != opened.tags { draft.tags = tags }
+        if tags != opened.tags {
+            // tag by tag: those a recipient brought meanwhile stay beside the ones the person took
+            let (had, has) = (Set(opened.tags.map(\.id)), Set(tags.map(\.id)))
+            draft.tags = fresh.tags.filter { has.contains($0.id) || !had.contains($0.id) }
+            draft.tags += tags.filter { tag in
+                !had.contains(tag.id) && !fresh.tags.contains { $0.id == tag.id || $0.name.caseInsensitiveCompare(tag.name) == .orderedSame }
+            }
+        }
         if archiveNumber != opened.archiveNumber || numberRange != opened.numberRange {
             draft.archiveNumber = archiveNumber
             draft.numberRange = numberRange
@@ -146,7 +158,7 @@ struct FilingDraft: Equatable {
     }
 }
 
-/// Editing the filing (title, date, correspondent, type, project, tags, archive number) – and, for a document of the inbox, confirming it into a
+/// Editing the filing (title, date, recipient, correspondent, type, project, tags, archive number) – and, for a document of the inbox, confirming it into a
 /// storage location.
 struct FilingEditor: View {
     enum Mode: Identifiable, Equatable {
@@ -155,13 +167,19 @@ struct FilingEditor: View {
         var id: Self { self }
     }
 
-    let document: PaperDocument
     let store: PaperStore
     let mode: Mode
     let onDone: (PaperDocument) -> Void
-    /// MatPaper refused to file it, but not all of the change: the document as it is now.
-    let onRefused: (PaperDocument) -> Void
+    /// The document as MatPaper has it now, though it was not saved here: MatPaper refused to file it, but not all of the change, or a recipient was put back.
+    let onChanged: (PaperDocument) -> Void
     @Environment(\.dismiss) private var dismiss
+    /// As MatPaper has it, and as it was when the page was opened.
+    @State private var document: PaperDocument
+    @State private var began: PaperDocument
+    /// What the fields of a document that waits were recognised by.
+    @State private var reasons: DocumentReasons
+    /// The recipient chosen is on its way to MatPaper; nil in the end: it did not get there.
+    @State private var sending: Task<PaperDocument?, Never>?
     @State private var draft: FilingDraft
     @State private var location: Int64?
     /// A file that lies in a storage location already is filed anew, by the template; else it stays.
@@ -176,15 +194,17 @@ struct FilingEditor: View {
     /// The label of the paper original read with the camera into the number.
     @State private var scanningLabel = false
 
-    init(document: PaperDocument, store: PaperStore, mode: Mode, onDone: @escaping (PaperDocument) -> Void,
-         onRefused: @escaping (PaperDocument) -> Void = { _ in }) {
-        self.document = document
+    init(document: PaperDocument, reasons: DocumentReasons, store: PaperStore, mode: Mode, onDone: @escaping (PaperDocument) -> Void,
+         onChanged: @escaping (PaperDocument) -> Void) {
         self.store = store
         self.mode = mode
         self.onDone = onDone
-        self.onRefused = onRefused
+        self.onChanged = onChanged
         let draft = Self.draft(of: document, in: store)
-        let location = document.storageLocation?.id ?? store.storageLocations.first { $0.isDefault == true }?.id
+        let location = Self.location(of: document, in: store)
+        _document = State(initialValue: document)
+        _began = State(initialValue: document)
+        _reasons = State(initialValue: reasons)
         _draft = State(initialValue: draft)
         _opened = State(initialValue: draft)
         _location = State(initialValue: location)
@@ -195,7 +215,18 @@ struct FilingEditor: View {
         FilingDraft(document, ranges: store.me?.numberRanges ?? [], takesLetters: store.me?.has(.numberRanges) == true)
     }
 
-    private var hasChanges: Bool { draft != opened || location != openedLocation || refile }
+    /// Where it is meant to go.
+    private static func location(of document: PaperDocument, in store: PaperStore) -> Int64? {
+        document.storageLocation?.id ?? store.storageLocations.first { $0.isDefault == true }?.id
+    }
+
+    private var hasChanges: Bool { draft != opened || location != openedLocation || refile || document.recipient?.id != began.recipient?.id }
+
+    /// What stands below a field: only as long as it holds what MatPaper put there.
+    private func reason(_ field: FieldReason.Field, isUntouched: Bool) -> FieldReason? {
+        guard isUntouched, let reason = reasons.of(field, in: document), reason.isSaidAtOnce else { return nil }
+        return reason
+    }
 
     private var me: PaperMe? { store.me }
 
@@ -209,22 +240,39 @@ struct FilingEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Title", text: $draft.title, axis: .vertical)
-                        .accessibilityIdentifier("title")
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("Title", text: $draft.title, axis: .vertical)
+                            .accessibilityIdentifier("title")
+                        if let reason = reason(.title, isUntouched: draft.title == opened.title) { ReasonLine(reason: reason) }
+                    }
                     Toggle("With a date", isOn: $draft.hasDate)
                     if draft.hasDate {
-                        DatePicker("Date", selection: $draft.date, displayedComponents: .date)
+                        VStack(alignment: .leading, spacing: 4) {
+                            DatePicker("Date", selection: $draft.date, displayedComponents: .date)
+                            if let reason = reason(.date, isUntouched: draft.date == opened.date) { ReasonLine(reason: reason) }
+                        }
                     }
                 } header: {
                     Text("Title")
                 }
 
                 Section {
-                    nameLink(String(localized: "Correspondent"), entries: store.correspondents, selection: $draft.correspondent, multiple: false, allowNew: true)
+                    if store.showsRecipient(of: document) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            RecipientPicker(entries: store.recipients.map(\.named), current: document.recipient ?? began.recipient,
+                                            none: String(localized: "No recipient"), isSending: sending != nil, selection: Binding(get: { draft.recipient }, set: choose))
+                            if let reason = reason(.recipient, isUntouched: draft.recipient == opened.recipient) { ReasonLine(reason: reason) }
+                        }
+                    }
+                    nameLink(String(localized: "Correspondent"), entries: store.correspondents, selection: $draft.correspondent, multiple: false, allowNew: true,
+                             reasons: [SaidReason(reason(.correspondent, isUntouched: draft.correspondent == opened.correspondent))])
                     // document types are the administrators' (System → Document types)
-                    nameLink(String(localized: "Document type"), entries: store.types, selection: $draft.type, multiple: false, allowNew: me?.isAdmin == true)
-                    nameLink(String(localized: "Project"), entries: store.projects, selection: $draft.project, multiple: false, allowNew: false)
-                    nameLink(String(localized: "Tags"), entries: store.tags, selection: $draft.tags, multiple: true, allowNew: true)
+                    nameLink(String(localized: "Document type"), entries: store.types, selection: $draft.type, multiple: false, allowNew: me?.isAdmin == true,
+                             reasons: [SaidReason(reason(.type, isUntouched: draft.type == opened.type))])
+                    nameLink(String(localized: "Project"), entries: store.projects, selection: $draft.project, multiple: false, allowNew: false,
+                             reasons: [SaidReason(reason(.project, isUntouched: draft.project == opened.project))])
+                    nameLink(String(localized: "Tags"), entries: store.tags, selection: $draft.tags, multiple: true, allowNew: true,
+                             reasons: draft.tags == opened.tags ? reasons.ofTags(in: document).filter(\.reason.isSaidAtOnce) : [])
                 }
 
                 if me?.archiveNumbers?.enabled == true || document.archiveSerialNumber != nil {
@@ -321,14 +369,14 @@ struct FilingEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", action: cancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
                     } else {
                         Button(mode == .confirm ? String(localized: "Confirm") : String(localized: "Save"), action: save)
-                            .disabled(!draft.isValid)
+                            .disabled(!draft.isValid || sending != nil)
                             .accessibilityIdentifier("save")
                     }
                 }
@@ -341,10 +389,18 @@ struct FilingEditor: View {
     @ViewBuilder
     private var locationPicker: some View {
         if !store.storageLocations.isEmpty {
-            Picker("Storage location", selection: $location) {
-                ForEach(store.storageLocations) { location in
-                    Text(verbatim: location.name).tag(Optional(location.id))
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent {
+                    Picker("Storage location", selection: $location) {
+                        ForEach(store.storageLocations) { location in
+                            Text(verbatim: location.name).tag(Optional(location.id))
+                        }
+                    }
+                    .labelsHidden()
+                } label: {
+                    Text("Storage location")
                 }
+                if let reason = reason(.location, isUntouched: location == openedLocation) { ReasonLine(reason: reason) }
             }
         }
     }
@@ -359,11 +415,58 @@ struct FilingEditor: View {
         return range.text(0)
     }
 
-    private func nameLink(_ title: String, entries: [NameEntry], selection: Binding<[NameChoice]>, multiple: Bool, allowNew: Bool) -> some View {
+    private func nameLink(_ title: String, entries: [NameEntry], selection: Binding<[NameChoice]>, multiple: Bool, allowNew: Bool,
+                          reasons: [SaidReason?]) -> some View {
         NavigationLink {
             NamePicker(title: title, entries: entries, selection: selection, multiple: multiple, allowNew: allowNew, isKnown: store.nameLists.isKnown)
         } label: {
-            LabeledContent(title, value: selection.wrappedValue.map(\.name).joined(separator: ", "))
+            ReasonedFact(title, reasons: reasons.compactMap { $0 }) {
+                Text(verbatim: selection.wrappedValue.map(\.name).joined(separator: ", "))
+            }
+        }
+    }
+
+    /// Another recipient. While the document waits MatPaper is told at once: it puts in the tags, the project and the storage location set up for this one – to be seen
+    /// here, and changed, before anything is confirmed. A document that is filed takes it with "Save", as every other field.
+    private func choose(_ recipient: Int64?) {
+        guard recipient != draft.recipient, sending == nil, !saving else { return }
+        draft.recipient = recipient
+        guard document.isPending else { return }
+        error = nil
+        let asked = document
+        sending = Task {
+            defer { sending = nil }
+            do {
+                let answer = try await store.setRecipient(recipient, of: asked)
+                goOn(with: answer)
+                if let read = try? await store.api?.suggestions(answer.id) { reasons = DocumentReasons(read.reasons, about: answer) }
+                return answer
+            } catch {
+                draft.recipient = opened.recipient
+                store.noticeSignOut(error)
+                self.error = ErrorText.of(error)
+                return nil
+            }
+        }
+    }
+
+    /// The document as MatPaper has it now: what the person did here goes on from there.
+    private func goOn(with fresh: PaperDocument) {
+        let (now, place) = (Self.draft(of: fresh, in: store), Self.location(of: fresh, in: store))
+        draft = draft.moved(from: opened, to: now)
+        if location == openedLocation { location = place }
+        (opened, openedLocation, document) = (now, place, fresh)
+    }
+
+    /// Nothing is saved: a recipient MatPaper was told already is put back, and with it what it had brought.
+    private func cancel() {
+        let (began, document, sending, store, onChanged) = (began, document, sending, store, onChanged)
+        dismiss()
+        guard sending != nil || document.recipient?.id != began.recipient?.id else { return }
+        Task {
+            let now = await sending?.value ?? document
+            guard now.recipient?.id != began.recipient?.id else { return }
+            onChanged((try? await store.setRecipient(began.recipient?.id, of: now)) ?? now)
         }
     }
 
@@ -388,6 +491,7 @@ struct FilingEditor: View {
     private func save() {
         let change = draft.changes
         if mode == .edit && change.isEmpty {
+            if document != began { onDone(document) }
             dismiss()
             return
         }
@@ -418,9 +522,7 @@ struct FilingEditor: View {
             dismiss()
             return
         }
-        let now = Self.draft(of: fresh, in: store)
-        draft = draft.moved(from: opened, to: now)
-        opened = now
-        onRefused(fresh)
+        goOn(with: fresh)
+        onChanged(fresh)
     }
 }

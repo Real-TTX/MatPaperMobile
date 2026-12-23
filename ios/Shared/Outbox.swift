@@ -25,6 +25,8 @@ struct OutboxItem: Codable, Identifiable, Hashable, Sendable {
     var contentType: String
     /// The title of the new document (MatPaper with `upload-filing`; else the file name counts).
     var title: String?
+    /// For whom it is, chosen by the person: one of the recipients of that MatPaper (its id), or of that library (its name).
+    var recipient: Named?
     var created: Date
     var state: State = .waiting
     var message: String?
@@ -63,6 +65,7 @@ extension OutboxItem {
         target = read(OutboxTarget.self, .target)
         contentType = read(String.self, .contentType) ?? Outbox.contentType(of: fileName)
         title = read(String.self, .title)
+        recipient = read(Named.self, .recipient)
         created = read(Date.self, .created) ?? Date()
         state = read(State.self, .state) ?? .waiting
         message = read(String.self, .message)
@@ -153,10 +156,11 @@ enum Outbox {
     /// Puts a file into the queue: it is moved (or copied) into the outbox folder. Throws when that did not work; a file to be moved is where it was then.
     /// `byShare`: the share extension is about to send it.
     @discardableResult
-    static func add(file: URL, fileName: String, connectionID: String, title: String?, move: Bool, byShare: Bool = false) throws -> OutboxItem {
+    static func add(file: URL, fileName: String, connectionID: String, title: String?, recipient: Named? = nil, move: Bool,
+                    byShare: Bool = false) throws -> OutboxItem {
         var item = OutboxItem(id: UUID().uuidString.lowercased(), connectionID: connectionID,
                               target: Connections.all().first { $0.id == connectionID }.map(OutboxTarget.init), fileName: whole(fileName),
-                              contentType: contentType(of: fileName), title: title.map(whole), created: Date())
+                              contentType: contentType(of: fileName), title: title.map(whole), recipient: recipient, created: Date())
         if byShare {
             item.byShare = true
             item.handedAt = Date()
@@ -269,13 +273,16 @@ enum Outbox {
     /// by its title, for nobody types it that way. Both look the same here, and Swift calls them equal.
     private static func whole(_ name: String) -> String { name.precomposedStringWithCanonicalMapping }
 
-    /// The multipart body of an item (`file`, and `title` where MatPaper takes it) written next to its file: a background upload sends files only.
+    /// The multipart body of an item (`file`, the `recipient` chosen, and `title` where MatPaper takes it) written next to its file: a background upload sends files only.
     static func writeBody(of item: OutboxItem, sendTitle: Bool) throws -> (url: URL, contentType: String) {
         let body = MultipartBody()
         var fields: [(name: String, value: String)] = []
         if sendTitle, let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             // an earlier version of this app put it into the queue as it was
             fields.append((name: "title", value: whole(title)))
+        }
+        if let recipient = item.recipient {
+            fields.append((name: "recipient", value: String(recipient.id)))
         }
         let url = queue.body(of: UploadAttempt(of: item))
         try body.write(fields: fields, fileField: "file", fileName: whole(item.fileName), mimeType: item.contentType, file: file(of: item), to: url)
@@ -289,6 +296,8 @@ enum Outbox {
         var documentID: Int64?
         var message: String?
         var needsSignIn = false
+        /// MatPaper has the recipient chosen no longer: the document goes once more without one.
+        var refusesRecipient = false
         /// The answer decided nothing: the item waits a while.
         var delay: Delay?
 
@@ -301,6 +310,11 @@ enum Outbox {
             item.message = message
             item.needsSignIn = needsSignIn
             item.byShare = false
+            if refusesRecipient, item.recipient != nil {
+                item.recipient = nil
+                item.state = .waiting
+                item.message = nil
+            }
             guard let delay else { return }
             item.delays += 1
             item.problems += delay.isProblem ? 1 : 0
@@ -365,7 +379,8 @@ enum Outbox {
             return nil
         case 400..<500:
             let error = MatAPIError.from(status: status, data: data)
-            return Outcome(state: error.needsSignIn ? .waiting : .failed, message: ErrorText.of(error), needsSignIn: error.needsSignIn)
+            return Outcome(state: error.needsSignIn ? .waiting : .failed, message: ErrorText.of(error), needsSignIn: error.needsSignIn,
+                           refusesRecipient: status == 400 && error.field == "recipient")
         default:
             return nil
         }
@@ -391,9 +406,11 @@ enum Outbox {
     }
 }
 
-/// What the app keeps of a MatPaper for the share extension and the queue: whether it takes the title of an upload (`upload-filing`).
+/// What the app keeps of a connection for the share extension, the queue and the page before an upload: whether it takes the title of a file (`upload-filing`), and for whom
+/// a document can be.
 enum ConnectionFeatures {
     private static let prefix = "features."
+    private static let recipientsPrefix = "recipients."
     private static func key(_ id: String) -> String { prefix + id }
 
     static func save(_ me: PaperMe, for id: String) {
@@ -406,9 +423,20 @@ enum ConnectionFeatures {
         return (AppGroup.defaults.stringArray(forKey: key(id)) ?? []).contains(PaperMe.Feature.uploadFiling.rawValue)
     }
 
+    static func save(recipients: [Named], for id: String) {
+        guard recipients != self.recipients(id) else { return }
+        AppGroup.defaults.set(recipients.isEmpty ? nil : try? JSONEncoder().encode(recipients), forKey: recipientsPrefix + id)
+    }
+
+    /// The recipients of a connection as they were last read; empty: it has none.
+    static func recipients(_ id: String) -> [Named] {
+        AppGroup.defaults.data(forKey: recipientsPrefix + id).flatMap { try? JSONDecoder().decode([Named].self, from: $0) } ?? []
+    }
+
     /// Of connections that are gone.
     static func forget(_ isGone: (String) -> Bool) {
-        for key in AppGroup.defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) && isGone(String(key.dropFirst(prefix.count))) {
+        for key in AppGroup.defaults.dictionaryRepresentation().keys {
+            guard let prefix = [prefix, recipientsPrefix].first(where: key.hasPrefix), isGone(String(key.dropFirst(prefix.count))) else { continue }
             AppGroup.defaults.removeObject(forKey: key)
         }
     }

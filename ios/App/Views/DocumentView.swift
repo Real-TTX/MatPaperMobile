@@ -17,6 +17,8 @@ struct DocumentView: View {
     @State private var page: ShownDocument
     /// The suggestion being sent to MatPaper (its row shows a spinner).
     @State private var choosing: String?
+    /// The recipient being sent to MatPaper: its row shows it already.
+    @State private var sentRecipient: Int64??
     @State private var preview: URL?
     @State private var opening = false
     /// The original or a link is on its way for the share sheet.
@@ -51,6 +53,8 @@ struct DocumentView: View {
     }
     private var suggestions: Suggestions? { page.suggestions }
     private var original: PaperDocument { page.original }
+    /// What a field was recognised by, while the document waits.
+    private func reason(_ field: FieldReason.Field) -> FieldReason? { page.reasons.of(field, in: document) }
     private var me: PaperMe? { store.me }
     private var canFile: Bool { (me?.canFile ?? false) && document.editable }
     private var canDelete: Bool { (me?.canDelete ?? false) && document.ownerActions }
@@ -102,20 +106,13 @@ struct DocumentView: View {
             }
 
             Section {
-                LabeledContent("Title", value: document.title)
-                LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? "–")
+                ReasonedFact(String(localized: "Title"), value: document.title, reason: reason(.title))
+                ReasonedFact(String(localized: "Date"), value: document.date.flatMap(PaperDate.day).map(Format.day), reason: reason(.date))
+                // in the review the names and the archive number are in "Confirming files it as" above
                 if flow == nil {
                     // each name opens the documents that have it
-                    FilingLinks(document: document) { filter, title in
+                    FilingLinks(document: document, showsRecipient: store.showsRecipient(of: document), reasons: page.reasons) { filter, title in
                         DocumentResultsView(store: store, filter: filter, title: title)
-                    }
-                } else {
-                    // correspondent, type and archive number are in "Confirming files it as" above
-                    if let project = document.project {
-                        LabeledContent("Project", value: project.name)
-                    }
-                    if !document.tagList.isEmpty {
-                        LabeledContent("Tags") { TagChips(tags: document.tagList, wraps: true) }
                     }
                 }
                 if flow == nil, let number = document.archiveNumber {
@@ -212,11 +209,12 @@ struct DocumentView: View {
         .task(id: document.isReading) { await page.follow() }
         .quickLookPreview($preview)
         .sheet(item: $editing) { mode in
-            FilingEditor(document: document, store: store, mode: mode) { changed in
+            FilingEditor(document: document, reasons: page.reasons, store: store, mode: mode) { changed in
                 document = changed
-                if mode == .confirm { finish(.confirmed(changed)) }
-            } onRefused: { fresh in
+                if mode == .confirm { finish(.confirmed(changed)) } else { Task { await page.reload() } }
+            } onChanged: { fresh in
                 document = fresh
+                Task { await page.reload() }
             }
         }
         .background {
@@ -357,23 +355,56 @@ struct DocumentView: View {
         }
     }
 
-    /// What "Confirm" files: the correspondent, the type, the archive number, the storage location – a taken suggestion shows here at once.
+    /// What "Confirm" files: for whom it is, the names, the archive number, the storage location – a taken suggestion shows here at once, and so does what another
+    /// recipient brings.
     @ViewBuilder
     private var outcomeRows: some View {
-        LabeledContent("Correspondent") {
-            Text(verbatim: document.correspondent?.name ?? "–")
-                .foregroundStyle(document.correspondent == nil ? .secondary : .primary)
+        if store.showsRecipient(of: document) {
+            if canFile && document.isPending {
+                VStack(alignment: .leading, spacing: 4) {
+                    RecipientPicker(entries: store.recipients.map(\.named), current: document.recipient, none: String(localized: "No recipient"), isSending: sentRecipient != nil,
+                                    selection: Binding(get: { sentRecipient ?? document.recipient?.id }, set: choose))
+                        .disabled(document.isReading)
+                    if sentRecipient == nil, let reason = reason(.recipient) { ReasonLine(reason: reason) }
+                }
+            } else {
+                outcome(String(localized: "Recipient"), document.recipient, .recipient)
+            }
         }
-        .accessibilityIdentifier("outcomeCorrespondent")
-        LabeledContent("Document type") {
-            Text(verbatim: document.documentType?.name ?? "–")
-                .foregroundStyle(document.documentType == nil ? .secondary : .primary)
+        outcome(String(localized: "Correspondent"), document.correspondent, .correspondent)
+            .accessibilityIdentifier("outcomeCorrespondent")
+        outcome(String(localized: "Document type"), document.documentType, .type)
+        if let project = document.project {
+            outcome(String(localized: "Project"), project, .project)
+        }
+        if !document.tagList.isEmpty {
+            ReasonedFact(String(localized: "Tags"), reasons: page.reasons.ofTags(in: document)) { TagChips(tags: document.tagList, wraps: true) }
         }
         if let number = document.archiveNumber {
             LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number.number)")
         }
         if let location = document.storageLocation {
-            LabeledContent(DocumentText.location(document), value: location.name)
+            ReasonedFact(DocumentText.location(document), value: location.name, reason: reason(.location))
+        }
+    }
+
+    private func outcome(_ label: String, _ name: Named?, _ field: FieldReason.Field) -> some View {
+        ReasonedFact(label, reasons: [SaidReason(reason(field))].compactMap { $0 }) {
+            Text(verbatim: name?.name ?? "–")
+                .foregroundStyle(name == nil ? .secondary : .primary)
+        }
+    }
+
+    /// Another recipient, sent at once: MatPaper answers with the tags, the project and the storage location set up for this one.
+    private func choose(_ recipient: Int64?) {
+        guard !busy, recipient != document.recipient?.id else { return }
+        sentRecipient = .some(recipient)
+        run {
+            defer { sentRecipient = nil }
+            let changed = try await store.setRecipient(recipient, of: document)
+            withAnimation(.snappy) { document = changed }
+            // what the fields come from now
+            Task { await page.reload() }
         }
     }
 
@@ -501,7 +532,11 @@ struct DocumentView: View {
         if let existing = suggestions.existingCorrespondent, existing.id != original.correspondent?.id {
             list.append(Choice(id: "c\(existing.id)", kind: .correspondent(existing)))
         }
-        for name in suggestions.correspondents.prefix(3) where !Self.sameName(name, original.correspondent?.name) {
+        var names = Array(suggestions.correspondents.prefix(3))
+        // one MatAi read stands only in the reason of the empty field
+        if let read = page.reasons.proposedCorrespondent(in: original), !names.contains(where: { Self.sameName($0, read) }),
+           !Self.sameName(read, suggestions.existingCorrespondent?.name) { names.append(read) }
+        for name in names where !Self.sameName(name, original.correspondent?.name) {
             list.append(Choice(id: "n" + name, kind: .newCorrespondent(name)))
         }
         if let number = suggestions.archiveNumber, number != original.archiveNumber {
@@ -617,7 +652,7 @@ struct DocumentView: View {
     private func invoiceSection(_ invoice: InvoiceFacts) -> some View {
         Section {
             if let gross = invoice.gross {
-                LabeledContent("Amount", value: Format.money(gross, currency: invoice.currency))
+                ReasonedFact(String(localized: "Amount"), value: Format.money(gross, currency: invoice.currency), reason: reason(.amount))
             }
             if let net = invoice.net {
                 LabeledContent("Net", value: Format.money(net, currency: invoice.currency))
@@ -626,10 +661,10 @@ struct DocumentView: View {
                 LabeledContent("Tax", value: Format.money(tax, currency: invoice.currency))
             }
             if let number = invoice.number {
-                LabeledContent("Invoice number", value: number)
+                ReasonedFact(String(localized: "Invoice number"), value: number, reason: reason(.number))
             }
             if let due = invoice.dueDate.flatMap(PaperDate.day) {
-                LabeledContent("Due", value: Format.day(due))
+                ReasonedFact(String(localized: "Due"), value: Format.day(due), reason: reason(.due))
             }
             if invoice.fromEInvoice == true {
                 Label("From the e-invoice data", systemImage: "checkmark.seal")
