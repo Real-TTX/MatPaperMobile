@@ -2,12 +2,13 @@ import MatKit
 import SwiftUI
 
 /// MatPaper's inbox: what waits to be confirmed (with MatPaper's suggestions on the page of each), and the ignored ones. A swipe confirms (into the
-/// location it is meant for), ignores or deletes – as the inbox of the browser and ThixPaper do.
+/// location it is meant for), ignores or deletes – as the inbox of the browser and MatPaper Desktop do.
 struct InboxView: View {
     let store: PaperStore
     /// The middle column of the iPad's split view: a tap chooses the document shown beside the list (a waiting one in the review); `reviewAll` is
-    /// "Review one by one" there.
+    /// "Review one by one" there, `decided` hears of a document decided by a swipe and of the one that moved up into its place.
     var selection: Binding<Int64?>?
+    var decided: ((Int64, Int64?) -> Void)?
     var reviewAll: ((Int64) -> Void)?
     @State private var showIgnored = false
     @State private var deleting: PaperDocument?
@@ -15,11 +16,13 @@ struct InboxView: View {
     @State private var error: String?
 
     private var me: PaperMe? { store.me }
-    private var list: [PaperDocument] { showIgnored ? store.ignored : store.inbox }
+    private var pile: PaperStore.Pile { showIgnored ? .ignored : .waiting }
+    private var list: [PaperDocument] { store.snapshot[pile].documents }
+    private var state: ListState { ListState(count: store.total(of: pile), isKnown: store.refreshed != nil, status: store.status) }
 
     var body: some View {
         if let selection {
-            decorated(List(selection: selection) { rows(selectable: true) })
+            decorated(List(selection: selection) { rows(selectable: true) }.chosenRowFill())
         } else {
             NavigationStack {
                 decorated(List { rows(selectable: false) })
@@ -29,19 +32,18 @@ struct InboxView: View {
 
     @ViewBuilder
     private func rows(selectable: Bool) -> some View {
-                StatusBanner(store: store)
+                if !state.isProblem {
+                    StatusBanner(store: store)
+                        .tint(MatTheme.paperGreenText)
+                }
                 if me?.hasInbox == true {
                     Picker("Show", selection: $showIgnored) {
-                        Text("Waiting (\(store.inbox.count))").tag(false)
-                        Text("Ignored (\(store.ignored.count))").tag(true)
+                        Text("Waiting (\(store.total(of: .waiting)))").tag(false)
+                        Text("Ignored (\(store.total(of: .ignored)))").tag(true)
                     }
                     .pickerStyle(.segmented)
                     .listRowSeparator(.hidden)
                     .accessibilityIdentifier("inboxFilter")
-                }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
                 }
                 ForEach(list) { document in
                     // a document waiting opens the review: after each decision the next one comes
@@ -63,7 +65,7 @@ struct InboxView: View {
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
                         if canFile(document) && document.isPending && !document.isReading {
                             Button {
-                                run { _ = try await store.confirm(document, location: nil) }
+                                decide(document) { _ = try await store.confirm(document, location: nil) }
                             } label: {
                                 Label("Confirm", systemImage: "checkmark")
                             }
@@ -80,7 +82,7 @@ struct InboxView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         // the most used action of the inbox: delete and block in one swipe (and one question)
-                        if (me?.canBlock ?? false) && document.ownerActions {
+                        if canBlock(document) && document.ownerActions {
                             Button {
                                 blocking = document
                             } label: {
@@ -97,10 +99,11 @@ struct InboxView: View {
                                 Label("Delete", systemImage: "trash")
                             }
                             .tint(.red)
+                            .accessibilityIdentifier("swipeDelete")
                         }
                         if canFile(document) && document.mayBeIgnored && me?.hasInbox == true {
                             Button {
-                                run { try await store.ignore(document) }
+                                decide(document) { try await store.ignore(document) }
                             } label: {
                                 Label("Ignore", systemImage: "eye.slash")
                             }
@@ -108,13 +111,18 @@ struct InboxView: View {
                         }
                     }
                 }
+                if store.snapshot[pile].more > 0 {
+                    MoreDocuments(store: store, pile: pile)
+                        .tint(MatTheme.paperGreenText)
+                        .id(pile)
+                }
     }
 
     private func decorated<Content: View>(_ content: Content) -> some View {
             content
             .listStyle(.plain)
             .overlay {
-                if list.isEmpty {
+                ListPlaceholder(state: state, retry: { await store.refreshInbox() }) {
                     if showIgnored {
                         ContentUnavailableView("Nothing ignored", systemImage: "eye.slash")
                     } else {
@@ -154,25 +162,25 @@ struct InboxView: View {
             }
             .refreshable { await store.refreshInbox() }
             .task { await store.refreshInbox() }
+            .task(id: store.inbox.contains(where: \.isReading)) { await store.followInbox() }
+            .actionError($error)
             .confirmationDialog(questionTitle, isPresented: Binding(get: { deleting != nil || blocking != nil },
                                                                    set: { if !$0 { deleting = nil; blocking = nil } }),
                                 titleVisibility: .visible) {
                 if let document = blocking {
-                    Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true) } }
+                    Button("Delete and block", role: .destructive) { decide(document) { try await store.delete(document, block: true) } }
                         .accessibilityIdentifier("confirmBlock")
                 } else if let document = deleting {
-                    Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false) } }
-                    if me?.canBlock == true {
-                        Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true) } }
+                    Button(DeleteText.button(document), role: .destructive) { decide(document) { try await store.delete(document, block: false) } }
+                    if canBlock(document) {
+                        Button("Delete and block", role: .destructive) { decide(document) { try await store.delete(document, block: true) } }
                     }
                 }
             } message: {
-                if blocking != nil {
-                    Text("It goes into MatPaper's bin, and an import or upload of the same file is left out from now on.")
-                } else {
-                    Text(me?.canBlock == true
-                         ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
-                         : String(localized: "It goes into MatPaper's bin."))
+                if let blocking {
+                    Text(verbatim: DeleteText.blockQuestion(blocking))
+                } else if let deleting {
+                    Text(verbatim: DeleteText.question(deleting, canBlock: canBlock(deleting)))
                 }
             }
     }
@@ -186,14 +194,61 @@ struct InboxView: View {
         (me?.canFile ?? false) && document.editable
     }
 
+    private func canBlock(_ document: PaperDocument) -> Bool {
+        me?.mayBlock(document) ?? false
+    }
+
+    /// What the list does with a document that waits; the page beside the list hears of it.
+    private func decide(_ document: PaperDocument, _ action: @escaping () async throws -> Void) {
+        let place = store.inbox.firstIndex { $0.id == document.id }
+        run {
+            try await action()
+            guard let place else { return }
+            let left = store.inbox
+            decided?(document.id, left.isEmpty ? nil : left[min(place, left.count - 1)].id)
+        }
+    }
+
     private func run(_ action: @escaping () async throws -> Void) {
         error = nil
         Task {
             do {
                 try await action()
             } catch {
-                self.error = error.localizedDescription
+                store.noticeSignOut(error)
+                self.error = ErrorText.of(error)
             }
+        }
+    }
+}
+
+/// The end of a list MatPaper has more of: the next documents come when somebody scrolls down to it.
+private struct MoreDocuments: View {
+    let store: PaperStore
+    let pile: PaperStore.Pile
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let error {
+                LoadFailure(message: error) { await load() }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .listRowSeparator(.hidden)
+        // it may still be in sight with them
+        .task(id: store.snapshot[pile].documents.count) { await load() }
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            try await store.loadMore(pile)
+        } catch {
+            store.noticeSignOut(error)
+            self.error = ErrorText.of(error)
         }
     }
 }

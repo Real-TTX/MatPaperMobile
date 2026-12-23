@@ -2,150 +2,228 @@ import Foundation
 import PDFKit
 import UIKit
 
-/// A library on a NAS (ThixPaper's format, no server): what the walk of the share found – every document with its `.matpaper.json`, the manifest,
-/// the catalog, the saved searches – and the recognised texts of ThixPaper's shared cache, kept on the device (`snapshot.json` per connection), so the
-/// library opens with the last state and searches offline. Read-only here; scans go into `Eingang/` through the queue.
+/// A library on a NAS (MatPaper Desktop's format, no server): what the walk of the share found – every document with its `.matpaper.json`, the manifest,
+/// the catalog, the saved searches – and the recognised texts of MatPaper Desktop's shared cache, kept on the device (`LibraryShelf`), so the library opens with
+/// the last state and searches offline. Read-only here, but for deleting; scans go into `Eingang/` through the queue.
 @MainActor
 @Observable
 final class NASStore: DocumentSource {
-    struct Snapshot: Codable {
+    /// What the library opens with. Its texts lie apart: they are large.
+    struct Snapshot: Codable, Sendable {
         var manifest: LibraryManifest?
         var catalog: LibraryCatalog?
         var numberRanges: [NumberRange]?
         var searches: [LibrarySearch] = []
         var files: [LibraryFile] = []
-        /// content hash → the text ThixPaper recognised
-        var texts: [String: String] = [:]
         var refreshed: Date?
     }
 
-    /// How many texts one refresh reads at most (a large library takes a few refreshes; the search works with what is there).
-    static let textsPerRefresh = 400
+    /// How long nobody tries again after the NAS could not be reached, in seconds – only a refresh does. Each picture of a list would wait for it on its own.
+    static let pause: TimeInterval = 30
 
     var connection: Connection
     private(set) var snapshot: Snapshot
     private(set) var status = PaperStore.Status.idle
+    /// The library was read in this run of the app: `idle` alone is also the state before anybody asked.
+    private(set) var isReached = false
+    /// The documents as the views take them, the newest first: all of them, what is filed, what waits in the inbox.
     private(set) var documents: [PaperDocument] = []
+    private(set) var archive: [PaperDocument] = []
+    private(set) var inbox: [PaperDocument] = []
     private(set) var names = NameLists()
+    private(set) var texts = RecognisedTexts()
+    /// Counts what changed in the documents and their texts: an open list looks them up again.
+    private(set) var changes = 0
+    private(set) var pictureRound = 0
+    private(set) var isForgotten = false
+
     private var refreshing: Task<Void, Never>?
-    private var share: NASShare?
-    private var tail: Task<Void, Never>?
+    /// The texts are read after a refresh, which does not wait for them.
+    private(set) var readingTexts: Task<Void, Never>?
+    @ObservationIgnored private var index = Task { LibraryIndex([], texts: [:]) }
+    @ObservationIgnored private var share: NASShare?
+    @ObservationIgnored private var failure: (error: NASError, at: Date)?
+    private let line = NASLine()
+    private let shelf: LibraryShelf
+    /// The way to the share: over SMB, in the tests to one in the memory.
+    private let reach: (NASAccount) -> NASShare
 
     var account: NASAccount? { Connections.nas(connection) }
+    /// A password that cannot be read yet (`Connections.isLocked`) is none that is gone.
+    var isSignedOut: Bool { account == nil && !Connections.isLocked(connection) }
+    var state: ConnectionState { ConnectionState(status, isSignedOut: isSignedOut, isReached: isReached) }
     var sourceID: String { connection.id }
     var refreshed: Date? { snapshot.refreshed }
     var libraryName: String? { snapshot.manifest?.name }
-    var searches: [LibrarySearch] { snapshot.searches }
+    var searches: [LibrarySearch] { snapshot.searches.filter(\.isKnown) }
     /// A library of a newer format: shown, nothing written into it.
-    var isNewerFormat: Bool { (snapshot.manifest?.formatVersion ?? 1) > LibraryLayout.formatVersion }
-    var archive: [PaperDocument] { documents.filter { !$0.isPending } }
-    var inbox: [PaperDocument] { documents.filter(\.isPending) }
+    var isNewerFormat: Bool { snapshot.manifest?.isNewerFormat == true }
 
-    init(connection: Connection) {
+    init(connection: Connection, reach: @escaping (NASAccount) -> NASShare = { NASShare(account: $0) }) {
         self.connection = connection
-        snapshot = Self.read(connection.id) ?? Snapshot()
+        self.reach = reach
+        let shelf = LibraryShelf(connection.id)
+        self.shelf = shelf
+        snapshot = shelf.snapshot() ?? Snapshot()
         rebuild()
+        readingTexts = Task {
+            texts = RecognisedTexts(await shelf.texts())
+            if !texts.found.isEmpty { reindex() }
+        }
     }
 
     // MARK: - the share, one thing at a time
 
-    /// Runs on the one connection of this library, after whatever runs on it now (SMB answers in order).
-    func run<T>(_ body: @escaping (NASShare) async throws -> T) async throws -> T {
-        let previous = tail
-        let task = Task { () async throws -> T in
-            await previous?.value
-            guard let account = self.account else { throw NASError(kind: .signIn, detail: "") }
-            do {
-                if self.share == nil {
-                    let share = NASShare(account: account)
-                    try await share.open()
-                    self.share = share
-                }
-                return try await body(self.share!)
-            } catch {
-                await self.share?.close()
+    /// Runs on the one connection of this library when it is its turn (SMB answers in order). `body` runs in the task of the caller: cancelled before its turn it
+    /// never starts, after that it goes on to where it looks for that itself (the walk of the library does, nothing that writes).
+    func run<T>(_ turn: NASLine.Turn = .asked, _ body: (NASShare) async throws -> T) async throws -> T {
+        try await line.enter(turn)
+        defer { line.leave() }
+        let share = try await open(turn)
+        try Task.checkCancellation()
+        do {
+            return try await body(share)
+        } catch {
+            if error is CancellationError { throw error }
+            let error = NASError.from(error)
+            // a file that is not there or may not be written says nothing against the connection: signing in anew takes longer than the question did
+            if [.unreachable, .signIn, .other].contains(error.kind) {
                 self.share = nil
-                throw NASError.from(error)
+                await share.close()
             }
+            throw error
         }
-        tail = Task { _ = try? await task.value }
-        return try await task.value
     }
 
-    /// The app went into the background: the connection is closed (it opens again on the next call).
-    func closeConnection() {
-        let share = share
-        self.share = nil
-        Task { await share?.close() }
+    private func open(_ turn: NASLine.Turn) async throws -> NASShare {
+        if let share { return share }
+        if let failure, Date().timeIntervalSince(failure.at) < Self.pause { throw failure.error }
+        guard let account else { throw NASError(kind: isSignedOut ? .signIn : .unreachable, detail: "") }
+        let share = reach(account)
+        do {
+            // the walk ends at once when the app is left; what a picture began the next one can use
+            try await withTaskCancellationHandler { try await share.open() } onCancel: { if turn == .asked { share.abort() } }
+        } catch {
+            if turn == .asked { try Task.checkCancellation() }
+            let error = NASError.from(error)
+            failure = (error, Date())
+            throw error
+        }
+        self.share = share
+        return share
+    }
+
+    /// Whether the NAS takes another password: signs in with it on a connection of its own and leaves the one that is open alone.
+    func check(_ password: String) async throws {
+        let account = NASAccount(connectionID: connection.id, host: connection.host ?? "", share: connection.share ?? "", folder: connection.folder ?? "",
+                                 user: connection.user ?? "", password: password)
+        let share = reach(account)
+        try await withTaskCancellationHandler { try await share.open() } onCancel: { share.abort() }
+        await share.close()
+    }
+
+    /// The app went into the background: the connection closes once everything that runs on it is done – a document on its way into the trash gets there with
+    /// its sidecar. The walk of the library is broken off, it starts anew on the return, and with it the pictures and the texts. The next call opens the
+    /// connection again.
+    func closeConnection() async {
+        refreshing?.cancel()
+        readingTexts?.cancel()
+        line.dismiss(.picture)
+        line.dismiss(.text)
+        await Task {
+            guard (try? await line.enter(.asked)) != nil else { return }
+            let share = share
+            self.share = nil
+            await share?.close()
+            line.leave()
+        }.value
     }
 
     // MARK: - loading
 
     func refresh() async {
-        if let refreshing {
-            await refreshing.value
-            return
+        while let running = refreshing {
+            // broken off already – the app was left, and is back: it brings nothing, so a new one starts. Whoever waited for it before that lets it be
+            let isBrokenOff = running.isCancelled
+            await running.value
+            guard isBrokenOff else { return }
+            if refreshing == running { refreshing = nil }
         }
         let task = Task { await load() }
         refreshing = task
         await task.value
-        refreshing = nil
+        if refreshing == task { refreshing = nil }
     }
 
     private func load() async {
         guard account != nil else {
-            status = .signedOut
+            // nothing is known while the password cannot be read: the return to the app comes back here
+            if isSignedOut { status = .signedOut }
             return
         }
 
+        let before = status
         status = .loading
-        // a file with a number whose letters an older version of this app did not read is read again
-        let current = snapshot.files.filter { $0.meta?.archiveSerialNumber == nil || $0.meta?.archiveNumberPrefix != nil }
-        let known = Dictionary(current.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        // somebody asked: the NAS may be back
+        failure = nil
+        let known = Dictionary(snapshot.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         do {
             let found = try await run { share in
-                (await share.manifest(), await share.catalog(), await share.searches(), try await share.scan(known: known), await share.numberRanges())
+                // the list of blocked contents, should a change of this iPhone have broken off in the middle
+                _ = try? await share.putBack(LibraryLayout.blocklist)
+                // the walk comes last: a connection that broke off before it ends it too, and nothing is taken away because it could not be read
+                return (await share.manifest(), await share.catalog(), await share.searches(), await share.numberRanges(), try await share.scan(known: known))
             }
+            let old = snapshot
             var next = snapshot
             next.manifest = found.0 ?? snapshot.manifest
             next.catalog = found.1 ?? snapshot.catalog
             next.searches = found.2
-            next.files = found.3
-            next.numberRanges = found.4
+            next.numberRanges = found.3
+            next.files = found.4
             next.refreshed = Date()
             snapshot = next
-            rebuild()
+            // most of the time nothing changed: the lists stay as they are
+            if next.files != old.files || next.catalog != old.catalog { rebuild() }
             status = .idle
-            save()
+            isReached = true
+            pictureRound += 1
+            keep()
             WidgetSummary.publish()
-            await loadTexts()
+            readTexts()
+        } catch is CancellationError {
+            // the app was left: nothing is known that was not known before
+            status = before
         } catch {
             let failure = NASError.from(error)
             status = failure.isTransient ? .offline(failure.localizedDescription) : .failed(failure.localizedDescription)
         }
     }
 
-    /// The texts ThixPaper recognised (`.thixpaper/cache/<xx>/<hash>.text.json`) of the documents that have none here yet.
-    private func loadTexts() async {
-        let hashes = Set(snapshot.files.compactMap { $0.meta?.contentHash }).subtracting(snapshot.texts.keys)
-        guard !hashes.isEmpty else { return }
-        let wanted = Array(hashes.prefix(Self.textsPerRefresh))
-        let texts: [String: String] = (try? await run { share -> [String: String] in
-            var found: [String: String] = [:]
-            for hash in wanted {
-                if let data = try? await share.read(LibraryLayout.text(hash)),
-                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let text = object.first(where: { $0.key.lowercased() == "text" })?.value as? String {
-                    found[hash] = text
-                } else {
-                    // none (yet): remembered as empty, asked again when the file changes
-                    found[hash] = ""
+    /// The texts MatPaper Desktop recognised (`.thixpaper/cache/<xx>/<hash>.text.json`) of the documents that have none here yet – after everything somebody waits for.
+    private func readTexts() {
+        let last = readingTexts
+        last?.cancel()
+        readingTexts = Task {
+            await last?.value
+            var texts = texts
+            texts.keep(for: snapshot.files)
+            var isNew = texts.found.count < self.texts.found.count
+            for hash in texts.wanted(for: snapshot.files) {
+                do {
+                    let text = try await run(.text) { try await $0.recognisedText(hash) }
+                    texts.note(text, for: hash)
+                    isNew = isNew || text != nil
+                } catch {
+                    // the connection broke off, or the app was left: nothing is known about the others
+                    break
                 }
             }
-            return found
-        }) ?? [:]
-        snapshot.texts.merge(texts) { _, new in new }
-        save()
+            self.texts = texts
+            guard isNew else { return }
+            reindex()
+            await shelf.keep(texts.found)
+        }
     }
 
     /// The documents and names as the views take them.
@@ -154,8 +232,10 @@ final class NASStore: DocumentSource {
         for tag in snapshot.catalog?.tags ?? [] {
             if let color = tag.color { colors[tag.name.lowercased()] = color }
         }
-        documents = snapshot.files.map { $0.document(colors: colors) }
-        var lists = NameLists()
+        documents = Self.sorted(snapshot.files.map { $0.document(colors: colors) }, .added)
+        archive = documents.filter { !$0.isPending }
+        inbox = documents.filter(\.isPending)
+        var lists = NameLists(isKnown: snapshot.refreshed != nil)
         func entries(_ catalog: [LibraryCatalog.Entry]?, _ used: [String?]) -> [NameEntry] {
             var counts: [String: Int] = [:]
             for name in used.compactMap({ $0 }) { counts[name.lowercased(), default: 0] += 1 }
@@ -172,6 +252,15 @@ final class NASStore: DocumentSource {
         lists.tags = entries(snapshot.catalog?.tags, metas.flatMap(\.tags))
         lists.projects = entries(snapshot.catalog?.projects, metas.map(\.project))
         names = lists
+        reindex()
+    }
+
+    /// Off the main thread, which has a keyboard to serve.
+    private func reindex() {
+        let documents = documents
+        let texts = texts.found
+        index = Task.detached(priority: .userInitiated) { LibraryIndex(documents, texts: texts) }
+        changes += 1
     }
 
     /// The number ranges of the library, the default one first.
@@ -181,45 +270,32 @@ final class NASStore: DocumentSource {
 
     // MARK: - search
 
-    func text(of document: PaperDocument) -> String? {
-        snapshot.files.first { $0.path == document.path }?.meta?.contentHash.flatMap { snapshot.texts[$0] }
-    }
+    /// What MatPaper Desktop recognised in a document: an empty text when there is nothing to read in it, nil while nobody has read it yet.
+    func text(of document: PaperDocument) -> String? { document.contentHash.flatMap { texts.found[$0] } }
 
-    /// The documents of a list filtered and ordered as MatPaper's list would, here on the device: the text also in what ThixPaper recognised.
-    func query(_ filter: DocumentFilter, pending: Bool?) -> [PaperDocument] {
-        var source = documents
-        if let pending { source = source.filter { $0.isPending == pending } }
-        var withoutText = filter
-        withoutText.text = ""
-        var result = DocumentQuery.filtered(source, withoutText)
-        let words = filter.text.lowercased().split(separator: " ").map(String.init)
-        if !words.isEmpty {
-            let hashes = Dictionary(snapshot.files.map { ($0.path, $0.meta?.contentHash) }, uniquingKeysWith: { first, _ in first })
-            let label = ArchiveNumber.label(filter.text)
-            result = result.filter { document in
-                if label?.matches(document.archiveNumber) == true { return true }
-                var haystack = [document.title, document.correspondent?.name ?? "", document.documentType?.name ?? "", document.fileName ?? "",
-                                document.tagList.map(\.name).joined(separator: " "), document.archiveSerialNumber.map(String.init) ?? ""]
-                if let hash = document.path.flatMap({ hashes[$0] }) ?? nil, let text = snapshot.texts[hash] { haystack.append(text) }
-                let joined = haystack.joined(separator: " ").lowercased()
-                return words.allSatisfy(joined.contains)
-            }
-        }
-        return Self.sorted(result, filter.sort)
+    /// The documents of a list filtered and ordered as MatPaper's list would, here on the device: the text also in what MatPaper Desktop recognised. `pending`: only
+    /// what waits in the inbox, or only what is filed.
+    func query(_ filter: DocumentFilter, pending: Bool? = nil) async -> [PaperDocument] {
+        let index = index
+        return await Task.detached(priority: .userInitiated) { await index.value.find(filter, pending: pending) }.value
     }
 
     nonisolated static func sorted(_ documents: [PaperDocument], _ sort: DocumentFilter.Sort) -> [PaperDocument] {
-        let distant = Date.distantPast
         switch sort {
         case .added: return documents.sorted { ($0.added ?? "") > ($1.added ?? "") }
-        case .newest: return documents.sorted { ($0.day ?? distant) > ($1.day ?? distant) }
-        case .oldest: return documents.sorted { ($0.day ?? distant) < ($1.day ?? distant) }
+        case .newest: return byDay(documents, >)
+        case .oldest: return byDay(documents, <)
         case .title: return documents.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .amount: return documents.sorted { ($0.invoice?.gross ?? .greatestFiniteMagnitude) < ($1.invoice?.gross ?? .greatestFiniteMagnitude) }
         case .amountDesc: return documents.sorted { ($0.invoice?.gross ?? -.greatestFiniteMagnitude) > ($1.invoice?.gross ?? -.greatestFiniteMagnitude) }
         case .asn: return byNumber(documents, descending: false)
         case .asnDesc: return byNumber(documents, descending: true)
         }
+    }
+
+    /// The day of each document read once, not for every comparison: a library has thousands of them.
+    nonisolated private static func byDay(_ documents: [PaperDocument], _ isFirst: (Date, Date) -> Bool) -> [PaperDocument] {
+        documents.map { (day: $0.day ?? .distantPast, document: $0) }.sorted { isFirst($0.day, $1.day) }.map(\.document)
     }
 
     /// As the papers lie in the folders (MatPaper's order): range by range, in the order of their numbers, those without one at the end.
@@ -233,90 +309,101 @@ final class NASStore: DocumentSource {
         }
     }
 
-    /// A saved search of the library as the filter of the list (names looked up in the names of the library; unknown ones left out).
+    /// A saved search of the library as the filter of the list, with the names of the library. One that is gone from it stays in the filter: no document has
+    /// it, so nothing is found – without it everything would be.
     func filter(of search: LibrarySearch) -> DocumentFilter {
         var filter = DocumentFilter()
+        filter.part = search.part
         guard let saved = search.filter else { return filter }
         func find(_ list: [NameEntry], _ name: String?) -> Named? {
             guard let name else { return nil }
-            return list.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.named
+            return list.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.named ?? Named(id: LibraryID.name(name), name: name)
         }
         filter.text = saved.text ?? ""
         filter.correspondents = ((saved.correspondents ?? []) + [saved.correspondent].compactMap { $0 }).compactMap { find(names.correspondents, $0) }
         filter.type = find(names.types, saved.documentType ?? saved.documentTypes?.first)
         filter.tags = (saved.tags ?? []).compactMap { find(names.tags, $0) }
+        filter.allTags = true
         filter.project = find(names.projects, saved.project)
         filter.from = saved.from.flatMap(PaperDate.day)
         filter.to = saved.to.flatMap(PaperDate.day)
         return filter
     }
 
-    // MARK: - delete and block (as ThixPaper)
+    // MARK: - delete and block (as MatPaper Desktop)
 
-    /// ThixPaper's delete: the file with its sidecar into the trash of the library – with `block` its content first onto the blocklist, so a scan or
-    /// an import with the same file is left out from now on (ThixPaper's "Löschen und sperren"). A line in this iPhone's journal tells the computers.
+    /// MatPaper Desktop's delete: the file with its sidecar into the trash of the library – with `block` its content first onto the blocklist, so a scan or
+    /// an import with the same file is left out from now on (MatPaper Desktop's "Löschen und sperren"). A line in this iPhone's journal tells the computers. The page may
+    /// show a document a computer moved meanwhile: that is said, for the document lies elsewhere now, neither deleted nor blocked.
     func delete(_ document: PaperDocument, block: Bool) async throws {
-        guard !isNewerFormat else {
-            throw NASError(kind: .other, detail: String(localized: "This library has a newer format: update ThixPaper and this app."))
-        }
-        guard let path = document.path, let file = snapshot.files.first(where: { $0.path == path }) else { return }
+        guard !isNewerFormat else { throw NASError.newerFormat }
+        guard let path = document.path, let file = snapshot.files.first(where: { $0.path == path }) else { throw NASError.documentGone }
         var hash = file.meta?.contentHash
         if block && (hash?.count ?? 0) != 64 {
-            hash = try ContentHash.of(try await self.file(of: document))
+            let url = try await self.file(of: document)
+            hash = try await Task.detached { try ContentHash.of(url) }.value
         }
         let entry = hash.map { LibraryBlock(contentHash: $0, name: document.title, originalFileName: file.meta?.originalFileName ?? file.name, blockedBy: LibraryDevice.name) }
         let stamp = LibraryLayout.trashStamp()
         let device = LibraryDevice.id
-        try await run { share in
-            if block, let entry { try await share.block([entry]) }
-            try await share.trash(path, stamp: stamp)
-            try? await share.journal([LibraryJournalLine(change: .trashed, path: path, device: LibraryDevice.name)], device: device)
+        // confirmed and the app left at once: the document still gets there with everything that belongs to it
+        try await BackgroundTime.with("A document into the trash") {
+            try await self.run { share in
+                guard try await share.exists(path) else { throw NASError.documentGone }
+                if block, let entry { try await share.block([entry]) }
+                do {
+                    try await share.trash(path, stamp: stamp)
+                } catch let error as NASError where error.kind == .notFound {
+                    throw NASError.documentGone
+                }
+                // the document is in the trash: without its line the computers find out on their next walk
+                try? await share.journal([LibraryJournalLine(change: .trashed, path: path, device: LibraryDevice.name)], device: device)
+                await share.removeEmptyFolders(from: file.folder)
+            }
         }
         snapshot.files.removeAll { $0.path == path }
         rebuild()
-        save()
+        keep()
         WidgetSummary.publish()
     }
 
     // MARK: - files and pictures
 
     /// The file of a document: kept on the device once opened (a change of the file makes a new copy).
-    func file(of document: PaperDocument) async throws -> URL {
+    func file(of document: PaperDocument) async throws -> URL { try await file(of: document, .asked) }
+
+    private func file(of document: PaperDocument, _ turn: NASLine.Turn) async throws -> URL {
         if let url = FileCache.cached(document, connection: connection.id) { return url }
-        guard let path = document.path else { throw NASError(kind: .notFound, detail: "") }
-        let target = FileCache.url(of: document, connection: connection.id)
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let partial = target.appendingPathExtension("part")
-        try await run { share in try await share.download(path, to: partial) }
-        try? FileManager.default.removeItem(at: target)
-        try FileManager.default.moveItem(at: partial, to: target)
-        return target
+        guard let path = document.path else { throw NASError.documentGone }
+        return try await run(turn) { share in
+            // its picture may have brought it while this one waited
+            if let url = FileCache.cached(document, connection: connection.id) { return url }
+            let partial = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("part")
+            defer { try? FileManager.default.removeItem(at: partial) }
+            do {
+                try await share.download(path, to: partial)
+            } catch let error as NASError where error.kind == .notFound {
+                throw NASError.documentGone
+            }
+            return try FileCache.keep(partial, of: document, from: self)
+        }
     }
 
-    /// ThixPaper's thumbnail of the content (the shared cache), else drawn here from the file (a PDF up to 4 MB is fetched for it) – kept in Caches.
     func thumbnail(of document: PaperDocument) async -> UIImage? {
-        let key = "\(connection.id)/\(document.id)-\(FileCache.short(document.version))"
-        if let image = Thumbnails.memory.object(forKey: key as NSString) { return image }
-        let local = Thumbnails.root.appendingPathComponent(key.replacingOccurrences(of: "/", with: "_"))
-        if let data = try? Data(contentsOf: local), let image = UIImage(data: data) {
-            Thumbnails.memory.setObject(image, forKey: key as NSString)
-            return image
-        }
+        await Thumbnails.image(document, of: self) { await self.picture(of: document) }
+    }
 
-        var data: Data?
-        if let hash = snapshot.files.first(where: { $0.path == document.path })?.meta?.contentHash {
-            data = try? await run { share in try await share.read(LibraryLayout.thumbnail(hash)) }
+    /// MatPaper Desktop's thumbnail of the content (the shared cache), else drawn here from the file (a PDF up to 4 MB is fetched for it).
+    private func picture(of document: PaperDocument) async -> Data? {
+        // without the NAS only what lies here; the list asks again once it is back (`pictureRound`)
+        let isThere = status == .idle || status == .loading
+        if isThere, let hash = snapshot.files.first(where: { $0.path == document.path })?.meta?.contentHash,
+           let data = try? await run(.picture, { try await $0.read(LibraryLayout.thumbnail(hash)) }) {
+            return data
         }
-        if data == nil, FileCache.cached(document, connection: connection.id) != nil || (document.fileSize ?? .max) <= 4_000_000 {
-            if let url = try? await file(of: document) {
-                data = await Task.detached(priority: .utility) { Self.render(url, contentType: document.contentType) }.value
-            }
-        }
-        guard let data, let image = UIImage(data: data)?.preparingForDisplay() else { return nil }
-        try? FileManager.default.createDirectory(at: Thumbnails.root, withIntermediateDirectories: true)
-        try? data.write(to: local)
-        Thumbnails.memory.setObject(image, forKey: key as NSString)
-        return image
+        guard !Task.isCancelled, FileCache.cached(document, connection: connection.id) != nil || isThere && (document.fileSize ?? .max) <= 4_000_000,
+              let url = try? await file(of: document, .picture) else { return nil }
+        return await Task.detached(priority: .utility) { Self.render(url, contentType: document.contentType) }.value
     }
 
     /// The first page of a PDF or a picture as a PNG 400 px wide.
@@ -336,37 +423,26 @@ final class NASStore: DocumentSource {
 
     // MARK: - on the device
 
-    private static func folder(_ id: String) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let url = support.appendingPathComponent("Libraries", isDirectory: true).appendingPathComponent(id, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
-    private static func read(_ id: String) -> Snapshot? {
-        guard let data = try? Data(contentsOf: folder(id).appendingPathComponent("snapshot.json")) else { return nil }
-        return try? JSONDecoder.outbox.decode(Snapshot.self, from: data)
-    }
-
-    private func save() {
+    private func keep() {
         let snapshot = snapshot
-        let url = Self.folder(connection.id).appendingPathComponent("snapshot.json")
-        Task.detached(priority: .utility) {
-            if let data = try? JSONEncoder.outbox.encode(snapshot) {
-                try? data.write(to: url, options: .atomic)
-            }
-        }
+        Task { await shelf.keep(snapshot) }
     }
 
+    /// The connection was removed: what the device kept of the library goes.
     func forget() {
-        closeConnection()
-        try? FileManager.default.removeItem(at: Self.folder(connection.id))
+        isForgotten = true
+        Task {
+            await shelf.clear()
+            await closeConnection()
+        }
         FileCache.clear(connection: connection.id)
     }
 }
 
 /// The names of a MatPaper or a library, for the filters and the editor.
 struct NameLists {
+    /// They were read, now or at an earlier start: a kind without names has none.
+    var isKnown = false
     var correspondents: [NameEntry] = []
     var types: [NameEntry] = []
     var tags: [NameEntry] = []
@@ -374,5 +450,5 @@ struct NameLists {
 }
 
 extension PaperStore {
-    var nameLists: NameLists { NameLists(correspondents: correspondents, types: types, tags: tags, projects: projects) }
+    var nameLists: NameLists { NameLists(isKnown: refreshed != nil, correspondents: correspondents, types: types, tags: tags, projects: projects) }
 }

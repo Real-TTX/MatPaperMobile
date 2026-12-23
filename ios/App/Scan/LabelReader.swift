@@ -43,7 +43,7 @@ enum LabelDetector {
         let request = VNDetectBarcodesRequest()
         #if targetEnvironment(simulator)
         // the simulator cannot run the learned readers of revisions 3 and 4 (they find nothing there): the first one reads QR and Code 128 as well
-        request.revision = VNDetectBarcodesRequestRevision1
+        request.revision = 1 // `VNDetectBarcodesRequestRevision1`, whose name iOS 17 calls outdated
         request.symbologies = [.qr, .code128, .dataMatrix, .code39, .ean13, .aztec, .pdf417].filter { (try? request.supportedSymbologies())?.contains($0) ?? true }
         #else
         request.symbologies = symbologies
@@ -140,7 +140,8 @@ final class LabelReader {
             result = document.map { .found(number.prefix == nil ? $0.archiveNumber ?? number : number, $0) } ?? .missing(number)
         } catch {
             guard result == .looking(number) else { return }
-            result = .failed(number, error.localizedDescription)
+            // nil: nobody waits for the answer any more
+            if let message = ErrorText.of(error) { result = .failed(number, message) } else { again() }
         }
     }
 
@@ -160,9 +161,9 @@ final class LabelReader {
 }
 
 extension PaperStore {
-    /// The document with this archive number – asked of MatPaper (a number in `q` is looked up as an archive number; only the one with exactly
-    /// that number counts, in the inbox too), offline among the documents this iPhone keeps. A bare number that stands in several number ranges is
-    /// the one of the first range that has it.
+    /// The document with this archive number – asked of MatPaper, offline among the documents this iPhone keeps. MatPaper looks a number in `q` up as an archive
+    /// number, but also finds it in the text of any document: only the one with exactly that number counts (in the inbox too), however many of the others come
+    /// before it. A bare number that stands in several number ranges is the one of the first range that has it.
     func document(archiveNumber number: ArchiveNumber) async throws -> PaperDocument? {
         let ranges = me?.numberRanges ?? []
         func pick(_ documents: [PaperDocument]) -> PaperDocument? {
@@ -175,8 +176,20 @@ extension PaperStore {
             var filter = DocumentFilter()
             // an older MatPaper finds only its own letters; the bare number finds the paper everywhere
             filter.text = me?.has(.numberRanges) == true ? [number.prefix, String(number.number)].compactMap { $0 }.joined(separator: " ") : String(number.number)
-            let page = try await api.documents(filter, review: "any", pageSize: 50)
-            return pick(page.items)
+            // those without a number come last
+            filter.sort = .asn
+            // in the first range, or in the one looked for: no other hit can count more
+            func isBest(_ document: PaperDocument) -> Bool {
+                number.prefix != nil || ranges.count < 2 || document.archiveNumberPrefix.map(ranges[0].isCalled) != false
+            }
+            var (hits, read, page) = ([PaperDocument](), 0, 0)
+            while true {
+                page += 1
+                let answer = try await api.documents(filter, review: "any", page: page, pageSize: 500)
+                hits += answer.items.filter { number.matches($0.archiveNumber) }
+                read += answer.items.count
+                if hits.contains(where: isBest) || read >= answer.total || answer.items.last?.archiveNumber == nil { return pick(hits) }
+            }
         } catch let error as URLError {
             if let document = kept() { return document }
             throw error

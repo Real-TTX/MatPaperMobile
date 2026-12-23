@@ -2,11 +2,11 @@
 # Runs on the Mac (in ios/ of MatPaperMobile): generates the Xcode project and builds, tests or starts MatPaper in the simulator.
 # MATKIT_LOCAL=1 builds with the checkout ../../MatKit (the folder beside this repository) instead of MatKit's tag (project.yml).
 #   scripts/build.sh build         builds the app for the simulator
-#   scripts/build.sh test          unit tests of the app in the simulator
+#   scripts/build.sh test          unit tests of the app in the simulator (TEST_ONLY="<Class>[/<test>] …": only these)
 #   scripts/build.sh run           builds, installs and starts the app in the simulator (the window of Simulator.app opens)
 #   scripts/build.sh screenshots   the UI tests walking through every screen; PNGs in build/screenshots
 #                                  (MatPhoto: MATPHOTO_SERVER + MATPHOTO_TOKEN for the walk through a real MatPhoto; MatDo: MATDO_DEMO=1, MATDO_SERVER, MATDO_TOKEN;
-#                                  SCREENSHOT_ONLY=<test> runs one test of ScreenshotTests, SCREENSHOT_CLASS=<class> another class of the UI tests)
+#                                  SCREENSHOT_ONLY="<test> …" runs only these tests of ScreenshotTests, SCREENSHOT_CLASS=<class> another class of the UI tests)
 #   scripts/build.sh archive       the app as it ships: an unsigned Release archive and a look at it (scripts/testflight.sh)
 #   scripts/build.sh testflight    the same signed and uploaded to TestFlight (docs/RELEASE.md)
 # SIM_UDID picks a simulator; else build and run take the newest iPhone Pro (the one a person tries the app on), test and
@@ -54,13 +54,25 @@ shut_down_after() {
 }
 
 pretty() {
-  if command -v xcbeautify >/dev/null; then xcbeautify --quiet; else grep -E 'error:|warning: .*\.swift|\*\* .* \*\*|Test Case .* (passed|failed)|Executed [0-9]+ test' || true; fi
+  if command -v xcbeautify >/dev/null; then xcbeautify --quiet; else grep -E 'error:|\.swift:[0-9]+:[0-9]+: warning: |\*\* .* \*\*|Test Case .* (passed|failed)|Executed [0-9]+ test' || true; fi
 }
 
 xcode() {
   set -o pipefail
-  xcodebuild -project $app.xcodeproj -derivedDataPath build/dd "$@" 2>&1 | tee build/xcodebuild.log | pretty
+  local status=0
+  xcodebuild -project $app.xcodeproj -derivedDataPath build/dd "$@" 2>&1 | tee build/xcodebuild.log | pretty || status=$?
+  # no error and no failed test in it: a simulator that did not start, a package that could not be loaded … – the end of the log says it
+  if [ $status != 0 ] && ! grep -qE 'error:|Test Case .* failed' build/xcodebuild.log; then
+    echo "-- the end of build/xcodebuild.log:"
+    tail -n 40 build/xcodebuild.log | cut -c1-400
+  fi
+  return $status
 }
+
+# A failed assertion reads the object files of the app for its stack. On the second disk (/Volumes/…) macOS asks on the screen whether the app may – over SSH
+# nobody answers, and the test stands still instead of failing. Without debug symbols there is nothing to read; the line of the assertion is there all the same.
+quiet_symbols=()
+case "$PWD" in /Volumes/*) quiet_symbols=(GCC_GENERATE_DEBUGGING_SYMBOLS=NO) ;; esac
 
 mkdir -p build
 case "${1:-test}" in
@@ -77,7 +89,11 @@ case "${1:-test}" in
     for name in $(compgen -v | grep -E "^$prefix"); do
       export "TEST_RUNNER_$name=${!name}"
     done
-    xcode -scheme "$app" -destination "id=$udid" ${TEST_ONLY:+-only-testing:${app}Tests/$TEST_ONLY} test
+    only=""
+    for one in ${TEST_ONLY:-}; do
+      only="$only -only-testing:${app}Tests/$one"
+    done
+    xcode -scheme "$app" -destination "id=$udid" $only -collect-test-diagnostics never ${quiet_symbols[@]+"${quiet_symbols[@]}"} test
     ;;
   run)
     udid=$(simulator Pro)
@@ -111,16 +127,25 @@ case "${1:-test}" in
     done
     # SCREENSHOT_CLASS: another class of the UI tests (MatDo: ParityScreenshotTests), alone or with SCREENSHOT_ONLY
     only=""
-    if [ -n "${SCREENSHOT_ONLY:-}" ]; then
-      only="-only-testing:${app}UITests/${SCREENSHOT_CLASS:-ScreenshotTests}/$SCREENSHOT_ONLY"
-    elif [ -n "${SCREENSHOT_CLASS:-}" ]; then
+    for one in ${SCREENSHOT_ONLY:-}; do
+      case "$one" in
+        -*) only="$only $one" ;;
+        *) only="$only -only-testing:${app}UITests/${SCREENSHOT_CLASS:-ScreenshotTests}/$one" ;;
+      esac
+    done
+    if [ -z "$only" ] && [ -n "${SCREENSHOT_CLASS:-}" ]; then
       only="-only-testing:${app}UITests/$SCREENSHOT_CLASS"
     fi
-    TEST_RUNNER_SCREENSHOT_DIR="$PWD/build/screenshots" \
+    # the runner in the simulator writes the pictures: onto the second disk it may not (macOS asks, see above), so they take the way over /tmp
+    shots=$(mktemp -d /tmp/matpaper-shots.XXXXXX)
+    ok=0
+    TEST_RUNNER_SCREENSHOT_DIR="$shots" \
     TEST_RUNNER_SCREENSHOT_LANGUAGE="${SCREENSHOT_LANGUAGE:-de}" TEST_RUNNER_SCREENSHOT_LOCALE="${SCREENSHOT_LOCALE:-de_DE}" \
       xcode -scheme "${app}Screenshots" -destination "id=$udid" -resultBundlePath build/screenshots.xcresult \
-        $only test
+        $only -collect-test-diagnostics never ${quiet_symbols[@]+"${quiet_symbols[@]}"} test || ok=$?
+    cp -R "$shots/." build/screenshots/ && rm -rf "$shots"
     ls build/screenshots
+    exit $ok
     ;;
   archive|testflight)
     bash scripts/testflight.sh "$1"

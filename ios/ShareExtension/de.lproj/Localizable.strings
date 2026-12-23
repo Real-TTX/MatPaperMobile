@@ -1,11 +1,10 @@
 /* MatPaper's share extension – German ("du"). */
-"Open MatPaper and connect it to your MatPaper first." = "Öffne zuerst die App MatPaper und verbinde sie mit deinem MatPaper.";
+"Open MatPaper and set up a connection first." = "Öffne zuerst MatPaper und richte dort eine Verbindung ein.";
 "There is no PDF or picture to upload." = "Hier ist kein PDF und kein Bild zum Hochladen.";
-"Sign in to this MatPaper again in the app." = "Melde dich in der App neu bei diesem MatPaper an.";
-"Sign in to this MatPaper again." = "Melde dich bei diesem MatPaper neu an.";
-"MatPaper" = "MatPaper";
+"Library" = "Bibliothek";
 "Title" = "Titel";
-"Keep this open until everything is uploaded." = "Lass das offen, bis alles hochgeladen ist.";
+"Keep this open for a moment." = "Lass das noch einen Moment offen.";
+"If you close this, the app sends the rest when you open it." = "Schließt du das, sendet die App den Rest, sobald du sie öffnest.";
 "%lld in the inbox" = "%lld im Eingang";
 "Cancel" = "Abbrechen";
 "Upload" = "Hochladen";
@@ -16,6 +15,42 @@
 "The NAS cannot be reached. Is the iPhone in the same network?" = "Das NAS ist nicht erreichbar. Ist das iPhone im selben Netz?";
 "The share or the folder is not on the NAS." = "Die Freigabe oder der Ordner ist nicht auf dem NAS.";
 "This account may not write into the folder on the NAS." = "Dieses Konto darf nicht in den Ordner auf dem NAS schreiben.";
+"This account may not open the folder on the NAS." = "Dieses Konto darf den Ordner auf dem NAS nicht öffnen.";
 "The NAS is full." = "Das NAS ist voll.";
+"The NAS reports an error. Try again." = "Das NAS meldet einen Fehler. Versuche es erneut.";
+"The file could not be saved on this iPhone." = "Die Datei konnte auf diesem iPhone nicht gespeichert werden.";
 "Too many files of this name in the folder." = "Zu viele Dateien dieses Namens im Ordner.";
 "This library is no longer connected." = "Diese Bibliothek ist nicht mehr verbunden.";
+"This library has a newer format: update MatPaper on your computer and this app." = "Diese Bibliothek hat ein neueres Format: Aktualisiere MatPaper auf deinem Computer und diese App.";
+"This document is no longer there. Pull down to refresh the list." = "Dieses Dokument liegt nicht mehr dort. Ziehe die Liste nach unten, um sie zu aktualisieren.";
+"The port of the address is not valid." = "Der Port der Adresse ist ungültig.";
+
+/* What went wrong on the way to a server, the queue and its files (Shared: in the app too) */
+"The server cannot be reached." = "Der Server ist nicht erreichbar.";
+"The server has a problem right now. Please try again later." = "Der Server hat gerade ein Problem. Bitte versuche es später noch einmal.";
+"The server no longer accepts this iPhone. Connect it again." = "Der Server nimmt dieses iPhone nicht mehr an. Verbinde es neu.";
+"Found again: this file was still on this iPhone. Send it or delete it." = "Wiedergefunden: Diese Datei lag noch auf diesem iPhone. Sende sie oder lösche sie.";
+"The archive contains no documents." = "Das Archiv enthält keine Dokumente.";
+"Not taken over: %@" = "Nicht übernommen: %@";
+"The queue cannot be read right now. Please try again." = "Die Warteschlange lässt sich gerade nicht lesen. Bitte versuche es erneut.";
+"There is not enough space left on this iPhone." = "Auf diesem iPhone ist nicht genug Speicherplatz frei.";
+"The file is no longer there." = "Die Datei ist nicht mehr da.";
+"The file could not be put into the queue. Please try again." = "Die Datei konnte nicht in die Warteschlange gelegt werden. Bitte versuche es erneut.";
+"ZIP files cannot go into a library on a NAS. Unpack them first." = "ZIP-Dateien kann eine Bibliothek auf dem NAS nicht aufnehmen. Entpacke sie vorher.";
+"A library on a NAS cannot take this kind of file." = "Diese Dateiart kann eine Bibliothek auf dem NAS nicht aufnehmen.";
+"“%@” could not be read." = "„%@“ konnte nicht gelesen werden.";
+"MatPaper has no storage location" = "MatPaper hat keinen Speicherort";
+
+/* the page of the extension */
+"Document" = "Dokument";
+"What was not taken stays in the app under “Scan”. Send it again there, or delete it." = "Was nicht angenommen wurde, bleibt in der App unter „Scannen“. Dort kannst du es erneut senden oder löschen.";
+
+/* writing into a library on a NAS */
+"The blocklist of the library cannot be read, so nothing was deleted." = "Die Sperrliste der Bibliothek lässt sich nicht lesen. Es wurde nichts gelöscht.";
+"An encrypted connection to this server is not possible at this address. If it is in your own network, enter its IP address." = "Zu diesem Server ist unter dieser Adresse keine verschlüsselte Verbindung möglich. Steht er in deinem eigenen Netz, gib seine IP-Adresse ein.";
+"Without https the app connects only in your own network, and there best by the IP address of the server, for example 192.168.1.20. Otherwise the address must start with https://." = "Ohne https verbindet die App nur in deinem eigenen Netz und dort am besten über die IP-Adresse des Servers, zum Beispiel 192.168.1.20. Sonst muss die Adresse mit https:// beginnen.";
+"The certificate of this server is not valid. Ask whoever runs the server." = "Das Zertifikat dieses Servers ist nicht gültig. Frage die Person, die den Server betreibt.";
+"The server did not answer as MatPaper does. Please try again later." = "Der Server hat nicht wie MatPaper geantwortet. Bitte versuche es später noch einmal.";
+"This is too large for the server or a proxy in front of it." = "Das ist zu groß für den Server oder einen Proxy davor.";
+"The code expired. Please connect again." = "Der Code ist abgelaufen. Bitte verbinde neu.";
+"The sign-in was refused in the browser." = "Die Anmeldung wurde im Browser abgelehnt.";

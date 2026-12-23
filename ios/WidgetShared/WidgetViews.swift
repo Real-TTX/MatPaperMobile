@@ -9,7 +9,8 @@ struct InboxEntry: TimelineEntry {
     let summary: InboxSummary
 
     static let sample = InboxEntry(date: Date(), summary: InboxSummary(connectionID: "sample", name: "MatPaper", inbox: 3,
-                                                                       newest: ["Stromabrechnung 2026", "Quittung Bäckerei", "Lieferschein"],
+                                                                       newest: [String(localized: "Electricity bill 2026"), String(localized: "Bakery receipt"),
+                                                                                String(localized: "Delivery note")],
                                                                        waitingUploads: 0, signedOut: false, updated: Date()))
 }
 
@@ -35,6 +36,9 @@ struct InboxEntryView: View {
                         .minimumScaleFactor(0.6)
                 }
             }
+            // "3" alone says nothing
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: countText))
             .widgetURL(WidgetLink.inbox)
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 1) {
@@ -63,7 +67,8 @@ struct InboxEntryView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(summary.newest, id: \.self) { title in
+                    // two documents may have the same title
+                    ForEach(Array(summary.newest.enumerated()), id: \.offset) { _, title in
                         Label {
                             Text(verbatim: title).lineLimit(1)
                         } icon: {
@@ -115,7 +120,7 @@ struct InboxEntryView: View {
             if summary.signedOut {
                 Text("Signed out")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(MatTheme.warningText)
             } else if let name = summary.name {
                 Text(verbatim: name)
                     .font(.caption2)

@@ -4,18 +4,29 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// "MatPaper" in the share sheet of every app: PDFs and pictures go into the inbox of a MatPaper. They are put into the app's queue first (the app
-/// group) and sent at once with the sheet open; what cannot go now (no network) waits there, and the app sends it on its next start.
+/// "MatPaper" in the share sheet of every app: PDFs and pictures go into the inbox of a MatPaper. All of them are put into the app's queue first (the app
+/// group, `ShareIntake`), then sent one after the other with the sheet open; what cannot go now (no network) and what is left when the sheet is closed waits
+/// there, and the app sends it. What did not arrive is said here, and stays in the queue of the app.
 final class ShareViewController: UIViewController {
+    private var model: ShareModel?
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        PaperAPI.forgetKeptAnswers()
         let model = ShareModel(context: extensionContext)
+        self.model = model
         let host = UIHostingController(rootView: ShareView(model: model).tint(MatTheme.paperGreenText))
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(host.view)
         host.didMove(toParent: self)
+    }
+
+    /// Closed, or swiped away while files are on their way.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        model?.intake.close()
     }
 }
 
@@ -32,137 +43,99 @@ final class ShareModel {
     @ObservationIgnored let context: NSExtensionContext?
     @ObservationIgnored let connections = Connections.all()
     @ObservationIgnored let providers: [NSItemProvider]
+    let intake = ShareIntake()
     var connectionID: String?
     var title = ""
     var phase = Phase.ready
-    var saved = 0
-    var duplicates = 0
-    var queued = 0
-    var failures: [String] = []
-    var current: String?
 
     init(context: NSExtensionContext?) {
         self.context = context
-        providers = (context?.inputItems as? [NSExtensionItem])?.flatMap { $0.attachments ?? [] }.filter { Self.type(of: $0) != nil } ?? []
+        providers = (context?.inputItems as? [NSExtensionItem])?.flatMap { $0.attachments ?? [] }.filter { ShareIntake.type(of: $0) != nil } ?? []
         connectionID = Connections.currentID.flatMap { id in connections.contains { $0.id == id } ? id : nil } ?? connections.first?.id
         if providers.count == 1, let name = providers.first?.suggestedName {
-            title = (name as NSString).deletingPathExtension
+            title = UploadFile.title(of: name)
         }
         if connections.isEmpty {
-            phase = .failed(String(localized: "Open MatPaper and connect it to your MatPaper first."))
+            phase = .failed(String(localized: "Open MatPaper and set up a connection first."))
         } else if providers.isEmpty {
             phase = .failed(String(localized: "There is no PDF or picture to upload."))
         }
     }
 
     var takesTitle: Bool { providers.count == 1 && connectionID.map(ConnectionFeatures.takesTitle) == true }
+    private var connection: Connection? { connections.first { $0.id == connectionID } }
+
+    /// Why the chosen connection cannot take it.
+    private func refusal(of provider: NSItemProvider) -> String? {
+        guard let connection, let type = ShareIntake.type(of: provider) else { return nil }
+        return ShareIntake.refusal(of: type, by: connection)
+    }
+
+    var refusal: String? { providers.lazy.compactMap { self.refusal(of: $0) }.first }
+    var canUpload: Bool { connection != nil && providers.contains { refusal(of: $0) == nil } }
 
     func upload() async {
-        guard let connectionID, let connection = connections.first(where: { $0.id == connectionID }) else { return }
+        guard let connection, phase == .ready else { return }
         phase = .uploading
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-
-        for provider in providers {
-            guard let type = Self.type(of: provider) else { continue }
-            do {
-                let file = try await Self.copy(provider, type: type, into: folder)
-                current = file.lastPathComponent
-                let item = try Outbox.add(file: file, fileName: file.lastPathComponent, connectionID: connectionID,
-                                          title: takesTitle ? title : nil, move: true)
-                Outbox.set(item.id) {
-                    $0.state = .uploading
-                    $0.byShare = true
-                    $0.handedAt = Date()
-                    $0.attempts += 1
-                }
-                await send(item, connection: connection)
-            } catch {
-                failures.append(error.localizedDescription)
-            }
+        let title = takesTitle ? title : nil
+        await Self.finishing("Files for the queue") { await self.intake.take(self.providers, for: connection, title: title) }
+        await intake.send(through: connection) { item in
+            await Self.finishing("A document for the inbox") { await self.send(item, through: connection) }
         }
-
-        current = nil
         phase = .done
     }
 
-    /// One item now, in the foreground; a lost connection leaves it waiting for the app.
-    private func send(_ item: OutboxItem, connection: Connection) async {
-        if connection.isNAS {
-            await sendToLibrary(item, connection: connection)
-            return
+    /// The system lets `work` come to its end when the sheet or the iPhone is closed meanwhile (an extension has no background tasks): nothing is cut in half on
+    /// its way to a NAS.
+    private static func finishing<T>(_ reason: String, _ work: () async -> T) async -> T {
+        let done = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: reason) { expired in
+            // the time is over: called a second time, and the first call has to end too
+            if expired { done.signal() } else { done.wait() }
         }
+        defer { done.signal() }
+        return await work()
+    }
+
+    /// One item now, in the foreground. What becomes of it: a lost connection leaves it waiting for the app.
+    private func send(_ item: OutboxItem, through connection: Connection) async -> Outbox.Outcome {
+        // its key cannot be read yet
+        if Connections.isLocked(connection) { return Outbox.Outcome(state: .waiting) }
+        if connection.isNAS { return await sendToLibrary(item, through: connection) }
         guard let account = Connections.account(connection) else {
-            failures.append(String(localized: "Sign in to this MatPaper again in the app."))
-            Outbox.set(item.id) { $0.state = .failed; $0.message = String(localized: "Sign in to this MatPaper again.") }
-            return
+            return Outbox.Outcome(state: .waiting, message: ErrorText.of(MatProblem.signedOut), needsSignIn: true)
+        }
+        let body: (url: URL, contentType: String)
+        do {
+            body = try Outbox.writeBody(of: item, sendTitle: ConnectionFeatures.takesTitle(connection.id))
+        } catch {
+            return Outbox.Outcome(state: .failed, message: OutboxError.from(error).localizedDescription)
         }
 
         do {
-            let body = try Outbox.writeBody(of: item, sendTitle: ConnectionFeatures.takesTitle(connection.id))
             let (data, response) = try await PaperAPI.session.upload(for: account.api.uploadRequest(contentType: body.contentType), fromFile: body.url)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if let outcome = Outbox.outcome(status: status, data: data) {
-                Outbox.set(item.id) {
-                    $0.state = outcome.state
-                    $0.result = outcome.result
-                    $0.documentID = outcome.documentID
-                    $0.message = outcome.message
-                    $0.byShare = false
-                }
-                switch outcome.state {
-                case .done where outcome.result == "duplicate": duplicates += 1
-                case .done: saved += 1
-                default: failures.append("\(item.fileName): \(outcome.message ?? "")")
-                }
-            } else {
-                waitForApp(item, message: MatAPIError.from(status: status, data: data).message)
-            }
+            return Outbox.answer(response, data: data)
         } catch {
-            waitForApp(item, message: error.localizedDescription)
+            return Outbox.Outcome(state: .waiting, message: ErrorText.of(error))
         }
     }
 
     /// Into `Eingang/` of a library on a NAS (with its sidecar); without the NAS now it waits for the app.
-    private func sendToLibrary(_ item: OutboxItem, connection: Connection) async {
+    private func sendToLibrary(_ item: OutboxItem, through connection: Connection) async -> Outbox.Outcome {
         guard let account = Connections.nas(connection) else {
-            failures.append(String(localized: "This library is no longer connected."))
-            return
+            return Outbox.Outcome(state: .failed, message: String(localized: "This library is no longer connected."))
         }
         do {
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
             _ = try await NASShare.with(account) { share in
-                try await share.putIntoInbox(Outbox.file(of: item), name: item.fileName, title: item.title, generator: "MatPaper iOS \(version)")
+                try await share.putIntoInbox(Outbox.file(of: item), name: item.fileName, title: item.title, token: item.id, again: item.attempts > 1,
+                                             generator: "MatPaper iOS \(version)")
             }
-            Outbox.set(item.id) {
-                $0.state = .done
-                $0.result = "created"
-                $0.byShare = false
-            }
-            Outbox.removeFiles(of: item)
-            saved += 1
+            return Outbox.Outcome(state: .done, result: "created")
         } catch {
-            let failure = NASError.from(error)
-            if failure.isTransient {
-                waitForApp(item, message: failure.localizedDescription)
-            } else {
-                Outbox.set(item.id) {
-                    $0.state = .failed
-                    $0.message = failure.localizedDescription
-                    $0.byShare = false
-                }
-                failures.append("\(item.fileName): \(failure.localizedDescription)")
-            }
+            let failure = NASError.from(error), needsSignIn = failure.kind == .signIn
+            return Outbox.Outcome(state: failure.isTransient || needsSignIn ? .waiting : .failed, message: failure.localizedDescription, needsSignIn: needsSignIn)
         }
-    }
-
-    private func waitForApp(_ item: OutboxItem, message: String) {
-        Outbox.set(item.id) {
-            $0.state = .waiting
-            $0.message = message
-            $0.byShare = false
-        }
-        queued += 1
     }
 
     func close() {
@@ -171,53 +144,6 @@ final class ShareModel {
 
     func cancel() {
         context?.cancelRequest(withError: CocoaError(.userCancelled))
-    }
-
-    /// A PDF, a picture, an XRechnung (XML) or a ZIP of them – what MatPaper takes.
-    nonisolated static func type(of provider: NSItemProvider) -> UTType? {
-        for identifier in provider.registeredTypeIdentifiers {
-            if let type = UTType(identifier), type.conforms(to: .pdf) || type.conforms(to: .image) || type.conforms(to: .xml) || type.conforms(to: .zip) {
-                return type
-            }
-        }
-        return nil
-    }
-
-    /// The file of an item copied into `folder` (the one handed over is gone after the callback); a picture that is no JPEG or PNG (HEIC) becomes a JPEG.
-    nonisolated static func copy(_ provider: NSItemProvider, type: UTType, into folder: URL) async throws -> URL {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let ext = type.preferredFilenameExtension ?? "pdf"
-        let base = provider.suggestedName.map { ($0 as NSString).deletingPathExtension } ?? "Document"
-        let data: Data = try await withCheckedThrowingContinuation { continuation in
-            _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
-                if let data {
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
-                }
-            }
-        }
-
-        if type.conforms(to: .image) && !type.conforms(to: .jpeg) && !type.conforms(to: .png), let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
-            let target = unique(folder.appendingPathComponent(base).appendingPathExtension("jpg"))
-            try jpeg.write(to: target)
-            return target
-        }
-        let target = unique(folder.appendingPathComponent(base).appendingPathExtension(ext))
-        try data.write(to: target)
-        return target
-    }
-
-    nonisolated static func unique(_ url: URL) -> URL {
-        guard FileManager.default.fileExists(atPath: url.path) else { return url }
-        let base = url.deletingPathExtension().lastPathComponent
-        let ext = url.pathExtension
-        var number = 2
-        while true {
-            let candidate = url.deletingLastPathComponent().appendingPathComponent("\(base)-\(number)").appendingPathExtension(ext)
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-            number += 1
-        }
     }
 }
 
@@ -230,6 +156,7 @@ struct ShareView: View {
                 switch model.phase {
                 case .failed(let message):
                     Label(message, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(MatTheme.errorText)
                 case .ready:
                     Section {
                         Text("\(model.providers.count) files into the inbox")
@@ -237,45 +164,59 @@ struct ShareView: View {
                     }
                     if model.connections.count > 1 {
                         Section {
-                            Picker("MatPaper", selection: Binding(get: { model.connectionID ?? "" }, set: { model.connectionID = $0 })) {
+                            Picker("Library", selection: Binding(get: { model.connectionID ?? "" }, set: { model.connectionID = $0 })) {
                                 ForEach(model.connections) { connection in
                                     Text(verbatim: connection.name).tag(connection.id)
                                 }
                             }
                         }
                     }
-                    if model.takesTitle {
+                    if let refusal = model.refusal {
+                        Section {
+                            Label(refusal, systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(MatTheme.errorText)
+                        }
+                    }
+                    if model.takesTitle && model.canUpload {
                         Section("Title") {
                             TextField("Title", text: $model.title)
                         }
                     }
                 case .uploading:
                     Section {
-                        ProgressView(value: Double(model.saved + model.duplicates + model.queued + model.failures.count),
-                                     total: Double(max(model.providers.count, 1)))
-                        if let current = model.current {
+                        ProgressView(value: Double(model.intake.handled), total: Double(max(model.providers.count, 1)))
+                        if let current = model.intake.current {
                             Text(verbatim: current)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } footer: {
-                        Text("Keep this open until everything is uploaded.")
+                        if model.intake.isTaking {
+                            Text("Keep this open for a moment.")
+                        } else {
+                            Text("If you close this, the app sends the rest when you open it.")
+                        }
                     }
                 case .done:
                     Section {
-                        if model.saved > 0 {
-                            Label("\(model.saved) in the inbox", systemImage: "checkmark.circle.fill")
+                        if model.intake.saved > 0 {
+                            Label("\(model.intake.saved) in the inbox", systemImage: "checkmark.circle.fill")
                                 .foregroundStyle(MatTheme.paperGreenText)
                         }
-                        if model.duplicates > 0 {
-                            Label("\(model.duplicates) were in MatPaper already", systemImage: "checkmark.circle")
+                        if model.intake.duplicates > 0 {
+                            Label("\(model.intake.duplicates) were in MatPaper already", systemImage: "checkmark.circle")
                         }
-                        if model.queued > 0 {
-                            Label("\(model.queued) wait in the queue: the app sends them once MatPaper is reachable.", systemImage: "clock")
+                        if model.intake.queued > 0 {
+                            Label("\(model.intake.queued) waiting – the app uploads them as soon as there is a connection.", systemImage: "clock")
                         }
-                        ForEach(model.failures, id: \.self) { failure in
+                        // two files may have the same name
+                        ForEach(Array(model.intake.failures.enumerated()), id: \.offset) { _, failure in
                             Label(failure, systemImage: "xmark.octagon")
-                                .foregroundStyle(.red)
+                                .foregroundStyle(MatTheme.errorText)
+                        }
+                    } footer: {
+                        if model.intake.kept > 0 {
+                            Text("What was not taken stays in the app under “Scan”. Send it again there, or delete it.")
                         }
                     }
                 }
@@ -284,7 +225,7 @@ struct ShareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if model.phase != .done && model.phase != .uploading {
+                    if model.phase == .ready {
                         Button("Cancel") { model.cancel() }
                     }
                 }
@@ -292,6 +233,7 @@ struct ShareView: View {
                     switch model.phase {
                     case .ready:
                         Button("Upload") { Task { await model.upload() } }
+                            .disabled(!model.canUpload)
                     case .done, .failed:
                         Button("Done") { model.close() }
                     default:

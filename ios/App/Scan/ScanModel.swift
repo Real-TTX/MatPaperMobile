@@ -99,43 +99,6 @@ enum PageFilter: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// A scanned page: the upright picture as the camera took it (≤ 3000 px), where the document lies in it, how it is turned and looked at – and what
-/// that gives. Everything stays changeable until the upload: the original is kept.
-struct ScanPage: Identifiable {
-    let id = UUID()
-    var original: UIImage
-    var quad: Quad
-    /// quarter turns clockwise
-    var rotation = 0
-    var filter = PageFilter.document
-    var rendered: UIImage
-
-    init(original: UIImage, quad: Quad, rotation: Int = 0, filter: PageFilter = .document) {
-        self.original = original
-        self.quad = quad
-        self.rotation = rotation
-        self.filter = filter
-        rendered = PageRenderer.render(original, quad: quad, rotation: rotation, filter: filter) ?? original
-    }
-
-    /// The same page with other settings, drawn again.
-    func with(quad: Quad? = nil, rotation: Int? = nil, filter: PageFilter? = nil) -> ScanPage {
-        var page = self
-        page.quad = quad ?? self.quad
-        page.rotation = ((rotation ?? self.rotation) % 4 + 4) % 4
-        page.filter = filter ?? self.filter
-        page.rendered = PageRenderer.render(page.original, quad: page.quad, rotation: page.rotation, filter: page.filter) ?? page.original
-        return page
-    }
-
-    /// A picture taken (a photo, a frame of the camera): made upright and not larger than 3000 px, the document found in it.
-    static func from(_ image: UIImage, quad: Quad? = nil) -> ScanPage {
-        let upright = PageRenderer.upright(image, maxSide: 3000)
-        let found = quad ?? upright.cgImage.flatMap { DocumentDetector.detect(in: $0, orientation: .up) } ?? .full
-        return ScanPage(original: upright, quad: found)
-    }
-}
-
 /// Finds a document in a picture: Vision's document segmentation (iOS 15, the neural network of the document camera), else its rectangle detection.
 enum DocumentDetector {
     /// A document smaller than this share of the picture is no document (a business card at arm's length: still fine).
@@ -174,11 +137,17 @@ enum DocumentDetector {
 
 /// Straightens and looks: the document cut out of the picture by its corners (Core Image's perspective correction), turned, filtered.
 enum PageRenderer {
-    static let context = CIContext(options: [.useSoftwareRenderer: false])
+    /// Nothing kept between two pages: a picture is drawn once.
+    static let context = CIContext(options: [.useSoftwareRenderer: false, .cacheIntermediates: false])
     /// The width of a page drawn (enough for any letter; the PDF takes 1240 px of it).
     static let maxWidth: CGFloat = 1800
 
-    static func render(_ image: UIImage, quad: Quad, rotation: Int, filter: PageFilter) -> UIImage? {
+    /// `maxSide`: a small one, for a tile.
+    static func render(_ image: UIImage, _ settings: ScanPage.Settings, maxSide: CGFloat? = nil) -> UIImage? {
+        render(image, quad: settings.quad, rotation: settings.rotation, filter: settings.filter, maxSide: maxSide)
+    }
+
+    static func render(_ image: UIImage, quad: Quad, rotation: Int, filter: PageFilter, maxSide: CGFloat? = nil) -> UIImage? {
         guard let cgImage = image.cgImage else { return nil }
         let width = CGFloat(cgImage.width), height = CGFloat(cgImage.height)
         var output = CIImage(cgImage: cgImage)
@@ -227,8 +196,8 @@ enum PageRenderer {
             output = output.transformed(by: CGAffineTransform(rotationAngle: -CGFloat(turns) * .pi / 2))
         }
         output = output.transformed(by: CGAffineTransform(translationX: -output.extent.minX, y: -output.extent.minY))
-        if output.extent.width > maxWidth {
-            let factor = maxWidth / output.extent.width
+        let factor = maxSide.map { $0 / max(output.extent.width, output.extent.height, 1) } ?? maxWidth / max(output.extent.width, 1)
+        if factor < 1 {
             output = output.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
         }
         guard let rendered = context.createCGImage(output, from: output.extent.integral) else { return nil }

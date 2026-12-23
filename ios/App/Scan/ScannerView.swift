@@ -20,31 +20,41 @@ struct LabelSetup {
 }
 
 /// The scanner: the camera full screen, the document it finds outlined live; held still it takes the page by itself (or the shutter), straightened,
-/// and waits for the next sheet. "Fertig" hands the pages over (the page editor and the upload follow). With `labels` it also reads the label of a
-/// paper original (switched at the bottom: Dokument | Etikett, as the modes of iOS's camera), shows what the number is and waits.
+/// and waits for the next sheet. The pages go into `draft` (a new one, or more pages for one that is there); "Fertig" hands it over (the page editor and the
+/// upload follow), closing it asks before it gives up the pages taken here. With `labels` it also reads the label of a paper original (switched at the bottom:
+/// Dokument | Barcode, as the modes of iOS's camera), shows what the number is and waits.
 struct ScannerView: View {
-    let onDone: ([ScanPage]) -> Void
+    let onDone: (ScanDraft) -> Void
     let onCancel: () -> Void
     let labels: LabelSetup?
+    /// The pages that were there before.
+    @State private var before: Set<ScanPage.ID>
     @State private var camera: ScanCamera
     @State private var reader: LabelReader?
     @State private var flash = false
     @State private var asking = false
+    /// To be closed once the page being taken is there.
+    @State private var closing = false
     /// A document to open once the pages taken are given up.
     @State private var opening: Int64?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("scan.automatic") private var automatic = true
     @AppStorage("scan.filter") private var filter = PageFilter.document.rawValue
 
-    init(pages: [ScanPage] = [], mode: ScanCamera.Mode = .document, labels: LabelSetup? = nil,
-         onDone: @escaping ([ScanPage]) -> Void, onCancel: @escaping () -> Void) {
+    init(draft: ScanDraft? = nil, mode: ScanCamera.Mode = .document, labels: LabelSetup? = nil,
+         onDone: @escaping (ScanDraft) -> Void, onCancel: @escaping () -> Void) {
         self.onDone = onDone
         self.onCancel = onCancel
         self.labels = labels
-        _camera = State(initialValue: ScanCamera(pages: pages, mode: labels == nil ? .document : (labels!.isPick ? .label : mode)))
+        _before = State(initialValue: Set((draft?.pages ?? []).map(\.id)))
+        _camera = State(initialValue: ScanCamera(draft: draft ?? ScanDraft(), mode: labels == nil ? .document : (labels!.isPick ? .label : mode)))
         _reader = State(initialValue: labels.map { LabelReader(ranges: $0.ranges, lookup: $0.lookup) })
     }
 
     private var labelMode: Bool { camera.mode == .label }
+    /// The pages taken here.
+    private var taken: Set<ScanPage.ID> { Set(camera.pages.map(\.id)).subtracting(before) }
     /// The switch between documents and labels: only where both are wanted (not when a number is read into the editor).
     private var switchable: Bool { labels.map { !$0.isPick } ?? false }
 
@@ -81,7 +91,7 @@ struct ScannerView: View {
                 hint
                 Spacer()
                 if labelMode, let result = reader?.result, !result.isOther {
-                    LabelResultCard(result: result, labels: labels!, again: { reader?.again() }, open: open, pick: pick)
+                    LabelResultCard(result: result, labels: labels!, again: { reader?.again() }, open: { close(opening: $0) }, pick: pick)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if switchable {
@@ -106,32 +116,41 @@ struct ScannerView: View {
         .onChange(of: automatic) { _, on in camera.automatic = on }
         .onChange(of: camera.codeFrames) { reader?.observe(camera.codes) }
         .onChange(of: camera.mode) { reader?.reset() }
+        .onChange(of: camera.busy) { _, busy in
+            if closing && !busy { close(opening: opening) }
+        }
+        .onChange(of: asking) { _, asking in camera.isPaused = asking }
         .onChange(of: camera.shots) {
+            // a white flash is no small thing for whoever asked iOS for less motion: the haptics and the count say it too
+            guard !reduceMotion else { return }
             withAnimation(.easeIn(duration: 0.05)) { flash = true }
             withAnimation(.easeOut(duration: 0.35).delay(0.08)) { flash = false }
         }
         .confirmationDialog(Text("Discard the scan?"), isPresented: $asking, titleVisibility: .visible) {
-            Button("Discard \(camera.pages.count) pages", role: .destructive) {
-                if let opening { labels?.open(opening) } else { onCancel() }
-            }
-            Button("Keep scanning", role: .cancel) { opening = nil }
+            Button("Discard \(taken.count) pages", role: .destructive, action: leave)
+            Button("Keep scanning", role: .cancel) {}
         }
     }
 
-    private func open(_ id: Int64) {
-        if camera.pages.isEmpty {
-            labels?.open(id)
-        } else {
-            opening = id
-            asking = true
-        }
+    /// Back, or to the document of a label; asks first when pages were taken here. One that is being taken right now counts too, so that is waited for.
+    private func close(opening id: Int64? = nil) {
+        opening = id
+        closing = camera.busy
+        guard !closing else { return }
+        if taken.isEmpty { leave() } else { asking = true }
+    }
+
+    /// Gives up the pages taken here and goes.
+    private func leave() {
+        if before.isEmpty { camera.draft.discard() } else if !taken.isEmpty { camera.draft.remove(taken) }
+        if let opening { labels?.open(opening) } else { onCancel() }
     }
 
     private func pick(_ number: ArchiveNumber) {
         if case .pick(_, let onPick) = labels?.purpose { onPick(number) }
     }
 
-    /// Dokument | Etikett, as the modes of iOS's camera.
+    /// Dokument | Barcode, as the modes of iOS's camera.
     private var modeSwitch: some View {
         HStack(spacing: 4) {
             modeButton(.document, title: String(localized: "Document"), symbol: "doc.viewfinder", id: "modeDocument")
@@ -150,7 +169,7 @@ struct ScannerView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(camera.mode == mode ? .black : .white)
                 .padding(.horizontal, 14)
-                .frame(height: 36)
+                .frame(height: 44)
                 .background(camera.mode == mode ? AnyShapeStyle(.white) : AnyShapeStyle(.clear), in: Capsule())
         }
         .accessibilityAddTraits(camera.mode == mode ? .isSelected : [])
@@ -175,7 +194,7 @@ struct ScannerView: View {
     private var topBar: some View {
         HStack {
             Button {
-                if camera.pages.isEmpty { onCancel() } else { asking = true }
+                close()
             } label: {
                 Image(systemName: "xmark")
                     .font(.title3.weight(.semibold))
@@ -185,27 +204,31 @@ struct ScannerView: View {
             .accessibilityLabel(Text("Cancel"))
             .accessibilityIdentifier("scannerClose")
             Spacer()
-            Button {
-                camera.toggleTorch()
-            } label: {
-                Image(systemName: camera.torch ? "flashlight.on.fill" : "flashlight.off.fill")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
+            if camera.hasTorch {
+                Button {
+                    camera.toggleTorch()
+                } label: {
+                    Image(systemName: camera.torch ? "flashlight.on.fill" : "flashlight.off.fill")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel(Text("Light"))
+                .accessibilityValue(camera.torch ? Text("On") : Text("Off"))
+                .accessibilityIdentifier("scannerLight")
             }
-            .accessibilityLabel(Text("Light"))
             if !labelMode {
-            Button {
-                automatic.toggle()
-            } label: {
-                Text(automatic ? String(localized: "Auto") : String(localized: "Manual"))
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .background(.ultraThinMaterial, in: Capsule())
-            }
-            .accessibilityHint(Text("Takes a page by itself when it holds still"))
-            .accessibilityIdentifier("scannerAuto")
+                Button {
+                    automatic.toggle()
+                } label: {
+                    Text(automatic ? String(localized: "Auto") : String(localized: "Manual"))
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .accessibilityHint(Text("Takes a page by itself when it holds still"))
+                .accessibilityIdentifier("scannerAuto")
             }
         }
         .foregroundStyle(.white)
@@ -213,46 +236,64 @@ struct ScannerView: View {
     }
 
     private var hint: some View {
-        Text(hintText)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.black.opacity(0.55), in: Capsule())
-            .accessibilityIdentifier("scannerHint")
+        VStack(spacing: 14) {
+            Text(hintText)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .accessibilityIdentifier("scannerHint")
+            if camera.state == .denied {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                .font(.headline)
+                .buttonStyle(.borderedProminent)
+                .tint(MatTheme.paperGreen)
+                .controlSize(.large)
+                .accessibilityIdentifier("openCameraSettings")
+            }
+        }
     }
 
     private var hintText: String {
         switch camera.state {
-        case .denied: return String(localized: "MatPaper may not use the camera: allow it in the settings of iOS.")
+        case .denied: return String(localized: "MatPaper has no access to the camera.")
         case .unavailable: return String(localized: "This device has no camera. Take the file from Files or Photos.")
         case .failed(let message): return message
         case .starting: return String(localized: "Starting the camera …")
         case .running: break
         }
+        if let interruption = camera.interruption { return interruption }
         if labelMode {
             if case .other = reader?.result { return String(localized: "This code is no archive number label") }
             if reader?.result != nil { return String(localized: "Label read") }
             return String(localized: "Hold the camera over the label")
         }
         if camera.busy { return String(localized: "Taking the page …") }
+        if let problem = camera.problem { return problem }
         guard camera.quad != nil else { return String(localized: "Hold the camera over the document") }
         if !automatic { return String(localized: "Tap the shutter") }
         return camera.holdProgress > 0 ? String(localized: "Hold still …") : String(localized: "Next page – or Done")
     }
 
+    private var canTake: Bool { camera.state == .running && camera.interruption == nil }
+
     private var bottomBar: some View {
         HStack(alignment: .center) {
             // the last page with the count: a tap finishes
             Button {
-                if !camera.pages.isEmpty { onDone(camera.pages) }
+                onDone(camera.draft)
             } label: {
                 ZStack(alignment: .topTrailing) {
                     if let last = camera.pages.last {
-                        Image(uiImage: last.rendered)
-                            .resizable()
-                            .scaledToFill()
+                        Rectangle().fill(.white)
                             .frame(width: 56, height: 74)
+                            .overlay {
+                                if let preview = last.preview { Image(uiImage: preview).resizable().scaledToFill() }
+                            }
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2))
                         Text(verbatim: "\(camera.pages.count)")
@@ -266,7 +307,7 @@ struct ScannerView: View {
                     }
                 }
             }
-            .disabled(camera.pages.isEmpty)
+            .disabled(!canFinish)
             .accessibilityLabel(Text("\(camera.pages.count) pages"))
             .accessibilityIdentifier("scannerPages")
 
@@ -284,14 +325,15 @@ struct ScannerView: View {
                     Circle().fill(.white).frame(width: 62, height: 62)
                 }
             }
-            .disabled(camera.state != .running || camera.busy)
+            .disabled(!canTake || camera.busy)
+            .opacity(canTake ? 1 : 0.35) // not for the moment a page takes
             .accessibilityLabel(Text("Take the page"))
             .accessibilityIdentifier("shutter")
 
             Spacer()
 
             Button {
-                onDone(camera.pages)
+                onDone(camera.draft)
             } label: {
                 Text("Done")
                     .font(.headline)
@@ -300,11 +342,14 @@ struct ScannerView: View {
                     .frame(height: 44)
                     .background(camera.pages.isEmpty ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(MatTheme.paperGreen), in: Capsule())
             }
-            .disabled(camera.pages.isEmpty)
+            .disabled(!canFinish)
             .accessibilityIdentifier("scannerDone")
         }
         .frame(height: 90)
     }
+
+    /// Not while a page is being taken: it would come too late.
+    private var canFinish: Bool { !camera.pages.isEmpty && !camera.busy }
 }
 
 /// The outline of a document over a picture shown "aspect fill" (the camera) or "aspect fit" (the editor).

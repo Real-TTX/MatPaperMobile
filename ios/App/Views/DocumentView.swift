@@ -14,16 +14,15 @@ struct DocumentView: View {
     /// The width the page has: from 760 points the file itself is shown large beside the facts.
     @State private var width: CGFloat = 0
     let store: PaperStore
-    @State private var document: PaperDocument
-    @State private var suggestions: Suggestions?
-    /// The document before a suggestion was taken: a second tap on a taken suggestion puts its field back to this.
-    @State private var original: PaperDocument
+    @State private var page: ShownDocument
     /// The suggestion being sent to MatPaper (its row shows a spinner).
     @State private var choosing: String?
     @State private var preview: URL?
     @State private var opening = false
+    /// The original or a link is on its way for the share sheet.
+    @State private var preparing = false
     @State private var editing: FilingEditor.Mode?
-    @State private var sharing: [Any]?
+    @State private var sharing: Sharing?
     @State private var asking: Question?
     /// A question of a delete button: shown at that button (user 11.12.2026: the question came at the top of the page).
     @State private var askingHere: Question?
@@ -43,13 +42,19 @@ struct DocumentView: View {
     init(document: PaperDocument, store: PaperStore, flow: InboxFlow? = nil) {
         self.store = store
         self.flow = flow
-        _document = State(initialValue: document)
-        _original = State(initialValue: document)
+        _page = State(initialValue: ShownDocument(document, store: store))
     }
 
+    private var document: PaperDocument {
+        get { page.document }
+        nonmutating set { page.document = newValue }
+    }
+    private var suggestions: Suggestions? { page.suggestions }
+    private var original: PaperDocument { page.original }
     private var me: PaperMe? { store.me }
     private var canFile: Bool { (me?.canFile ?? false) && document.editable }
     private var canDelete: Bool { (me?.canDelete ?? false) && document.ownerActions }
+    private var canBlock: Bool { me?.mayBlock(document) ?? false }
 
     /// A wide page (the iPad, the review with the sidebar and the list put aside): the file on the left, the facts beside it.
     private var sideBySide: Bool {
@@ -57,6 +62,14 @@ struct DocumentView: View {
     }
 
     var body: some View {
+        ScrollViewReader { reader in
+            content
+                // whatever did not work, the reason stands below the file: back to it
+                .onChange(of: error) { if error != nil { withAnimation { reader.scrollTo(ErrorSection.place, anchor: .center) } } }
+        }
+    }
+
+    private var content: some View {
         arranged(List {
             if !sideBySide {
             Section {
@@ -66,7 +79,7 @@ struct DocumentView: View {
                         .frame(maxHeight: wide ? 640 : flow == nil ? 420 : 470)
                         .frame(maxWidth: .infinity)
                         .overlay {
-                            if opening { ProgressView().controlSize(.large) }
+                            if opening || preparing { ProgressView().controlSize(.large) }
                         }
                 }
                 .buttonStyle(.plain)
@@ -76,12 +89,7 @@ struct DocumentView: View {
             }
             }
 
-            if flow != nil, let error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                }
-            }
+            ErrorSection(message: error)
 
             if flow != nil {
                 // the review: the decisions are in the bar at the bottom; here what helps deciding
@@ -95,7 +103,7 @@ struct DocumentView: View {
 
             Section {
                 LabeledContent("Title", value: document.title)
-                LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? String(localized: "None"))
+                LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? "–")
                 if flow == nil {
                     // each name opens the documents that have it
                     FilingLinks(document: document) { filter, title in
@@ -107,7 +115,7 @@ struct DocumentView: View {
                         LabeledContent("Project", value: project.name)
                     }
                     if !document.tagList.isEmpty {
-                        LabeledContent("Tags") { TagChips(tags: document.tagList) }
+                        LabeledContent("Tags") { TagChips(tags: document.tagList, wraps: true) }
                     }
                 }
                 if flow == nil, let number = document.archiveNumber {
@@ -123,7 +131,7 @@ struct DocumentView: View {
 
             Section {
                 if let location = document.storageLocation {
-                    LabeledContent(document.isPending ? String(localized: "Will be filed in") : String(localized: "Storage location"), value: location.name)
+                    LabeledContent(DocumentText.location(document), value: location.name)
                 }
                 if let owner = document.owner {
                     LabeledContent("Owner", value: owner.name)
@@ -141,20 +149,13 @@ struct DocumentView: View {
                     LabeledContent("Size", value: fileDetails(size))
                 }
                 NavigationLink {
-                    RecognizedTextView(document: document, store: store)
+                    RecognizedTextView(page: page, store: store)
                 } label: {
                     Label("Recognised text", systemImage: "text.alignleft")
                 }
                 .accessibilityIdentifier("text")
             } header: {
                 Text("Details")
-            }
-
-            if flow == nil, let error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                }
             }
         })
         .navigationTitle(Text(verbatim: document.title))
@@ -185,7 +186,7 @@ struct DocumentView: View {
                     } label: {
                         Label("Next", systemImage: "chevron.down")
                     }
-                    .disabled(flow.position >= flow.count)
+                    .disabled(flow.position >= flow.count || flow.isFetching)
                     .accessibilityIdentifier("reviewNext")
                     menu
                 }
@@ -203,20 +204,26 @@ struct DocumentView: View {
             }
         }
         .toolbar(flow == nil ? .automatic : .hidden, for: .tabBar)
-        .refreshable { await reload() }
-        .task { await reload() }
+        .onAppear { page.isOpen = true }
+        .onDisappear { page.isOpen = false }
+        .refreshable { await page.reload() }
+        .task { await page.reload() }
+        .task(id: document.isReading) { await page.follow() }
         .quickLookPreview($preview)
         .sheet(item: $editing) { mode in
             FilingEditor(document: document, store: store, mode: mode) { changed in
                 document = changed
                 if mode == .confirm { finish(.confirmed(changed)) }
+            } onRefused: { fresh in
+                document = fresh
             }
         }
-        .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
-            if let sharing {
-                ActivityView(items: sharing)
-                    .presentationDetents([.medium, .large])
+        .background {
+            ShareSheet(sharing: sharing) { ended, isChosen in
+                if let link = ended.link { store.sheetEnded(of: link, isChosen: isChosen) }
+                if sharing?.id == ended.id { sharing = nil }
             }
+            .accessibilityHidden(true)
         }
         .confirmationDialog(questionTitle(asking), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                             titleVisibility: .visible) {
@@ -231,9 +238,9 @@ struct DocumentView: View {
     private func questionActions(_ question: Question?) -> some View {
         switch question {
         case .delete:
-            Button("Move to the bin", role: .destructive) { run { try await store.delete(document, block: false); finish(.deleted(document, blocked: false)) } }
-            if me?.canBlock == true {
-                Button("Delete and block", role: .destructive) { run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) } }
+            Button(DeleteText.button(document), role: .destructive) { deleteNow() }
+            if canBlock {
+                Button("Delete and block", role: .destructive) { deleteAndBlockNow() }
             }
         case .block:
             Button("Delete and block", role: .destructive) { deleteAndBlockNow() }
@@ -250,14 +257,12 @@ struct DocumentView: View {
     private func questionMessage(_ question: Question?) -> some View {
         switch question {
         case .delete:
-            Text(me?.canBlock == true
-                 ? String(localized: "It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again.")
-                 : String(localized: "It goes into MatPaper's bin."))
+            Text(verbatim: DeleteText.question(document, canBlock: canBlock))
         case .block:
-            Text("It goes into MatPaper's bin, and an import or upload of the same file is left out from now on.") + Text(verbatim: "\n\n")
+            Text(verbatim: DeleteText.blockQuestion(document) + "\n\n")
                 + Text("Hold the button to do it without this question.")
         case .analyze:
-            Text("MatPaper reads the type, correspondent, date and invoice number again from the text or the e-invoice data.")
+            Text(verbatim: DocumentText.analyzing)
         case nil:
             EmptyView()
         }
@@ -271,7 +276,7 @@ struct DocumentView: View {
         Group {
             if sideBySide {
                 HStack(spacing: 0) {
-                    LargeDocumentPreview(document: document, store: store, open: open, opening: opening)
+                    LargeDocumentPreview(document: document, store: store, open: open, opening: opening || preparing)
                     Divider()
                     list
                         .frame(width: min(440, width * 0.42))
@@ -298,8 +303,8 @@ struct DocumentView: View {
         run { try await store.delete(document, block: true); finish(.deleted(document, blocked: true)) }
     }
 
-    /// Into MatPaper's bin without the question (the long press of "Delete"; the review offers to undo it).
-    private func moveToBinNow() {
+    /// "Delete" without the question: into MatPaper's trash (the review offers to undo it) – or for good, when it was never filed.
+    private func deleteNow() {
         run { try await store.delete(document, block: false); finish(.deleted(document, blocked: false)) }
     }
 
@@ -315,11 +320,8 @@ struct DocumentView: View {
     /// The review: MatPaper still reading, its suggestions (a tap takes one, a second tap puts it back), and what confirming files.
     @ViewBuilder
     private var reviewHints: some View {
-        if document.isReading {
-            Section {
-                Label("MatPaper is still reading the text …", systemImage: "text.viewfinder")
-                    .foregroundStyle(.secondary)
-            }
+        if document.isReading || document.isUnread {
+            Section { readingRows }
         }
         if canFile, let suggestions, !choices(suggestions).isEmpty {
             suggestionSection(suggestions)
@@ -328,6 +330,29 @@ struct DocumentView: View {
             outcomeRows
         } header: {
             canFile ? Text("Confirming files it as") : Text("Filing")
+        } footer: {
+            if canFile && document.isInPlace { Text(verbatim: DocumentText.confirming(document)) }
+        }
+    }
+
+    /// How far MatPaper is with the text of a document that waits: without it there are no suggestions, and a found file it leaves alone until somebody asks.
+    @ViewBuilder
+    private var readingRows: some View {
+        if document.isReading {
+            Label(DocumentText.reading, systemImage: "text.viewfinder")
+                .foregroundStyle(.secondary)
+        } else if document.isUnread {
+            Label(DocumentText.unread, systemImage: "text.viewfinder")
+                .foregroundStyle(.secondary)
+            if canFile && me?.hasInbox == true {
+                Button {
+                    run { document = try await store.process(document) }
+                } label: {
+                    Label("Analyse now", systemImage: "wand.and.stars")
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("process")
+            }
         }
     }
 
@@ -335,19 +360,19 @@ struct DocumentView: View {
     @ViewBuilder
     private var outcomeRows: some View {
         LabeledContent("Correspondent") {
-            Text(verbatim: document.correspondent?.name ?? String(localized: "None"))
+            Text(verbatim: document.correspondent?.name ?? "–")
                 .foregroundStyle(document.correspondent == nil ? .secondary : .primary)
         }
         .accessibilityIdentifier("outcomeCorrespondent")
         LabeledContent("Document type") {
-            Text(verbatim: document.documentType?.name ?? String(localized: "None"))
+            Text(verbatim: document.documentType?.name ?? "–")
                 .foregroundStyle(document.documentType == nil ? .secondary : .primary)
         }
         if let number = document.archiveNumber {
             LabeledContent("Archive number", value: me?.archiveText(number) ?? "\(number.number)")
         }
         if let location = document.storageLocation {
-            LabeledContent("Will be filed in", value: location.name)
+            LabeledContent(DocumentText.location(document), value: location.name)
         }
     }
 
@@ -355,15 +380,15 @@ struct DocumentView: View {
     @ViewBuilder
     private func reviewBar(_ flow: InboxFlow) -> some View {
         // a tap asks, a long press does it at once
-        if canDelete && me?.canBlock == true {
-            HoldButton(holdName: "Delete and block now", tap: { askingHere = .block }, hold: deleteAndBlockNow) {
+        if canDelete && canBlock {
+            HoldButton(role: .destructive, holdName: String(localized: "Delete and block now"), tap: { askingHere = .block }, hold: deleteAndBlockNow) {
                 Label("Delete and block", systemImage: "hand.raised.slash")
             }
             .labelStyle(.iconOnly)
             .accessibilityIdentifier("block")
             .modifier(askedHere)
         } else if canDelete {
-            HoldButton(holdName: "Move to the bin now", tap: { askingHere = .delete }, hold: moveToBinNow) {
+            HoldButton(role: .destructive, holdName: DeleteText.now(document), tap: { askingHere = .delete }, hold: deleteNow) {
                 Label("Delete", systemImage: "trash")
             }
             .labelStyle(.iconOnly)
@@ -424,10 +449,7 @@ struct DocumentView: View {
                     }
                 }
             } else {
-                if document.isReading {
-                    Label("MatPaper is still reading the text …", systemImage: "text.viewfinder")
-                        .foregroundStyle(.secondary)
-                }
+                readingRows
                 if canFile {
                     Button {
                         editing = .confirm
@@ -446,9 +468,11 @@ struct DocumentView: View {
                         .accessibilityIdentifier("ignore")
                     }
                 }
-                if canDelete && me?.canBlock == true {
-                    HoldButton(role: .destructive, holdName: "Delete and block now", tap: { askingHere = .block }, hold: deleteAndBlockNow) {
+                if canDelete && canBlock {
+                    HoldButton(role: .destructive, holdName: String(localized: "Delete and block now"), tap: { askingHere = .block },
+                               hold: deleteAndBlockNow) {
                         Label("Delete and block", systemImage: "hand.raised.slash")
+                            .foregroundStyle(MatTheme.errorText)
                     }
                     .accessibilityIdentifier("block")
                     .modifier(askedHere)
@@ -458,7 +482,7 @@ struct DocumentView: View {
             Text("Inbox")
         } footer: {
             if !document.isIgnored && canFile {
-                Text("Confirming files it into its storage location; MatPaper names and sorts the file by the fields.")
+                Text(verbatim: DocumentText.confirming(document))
             }
         }
     }
@@ -622,19 +646,22 @@ struct DocumentView: View {
             } label: {
                 Label("Share the original", systemImage: "square.and.arrow.up")
             }
+            .disabled(preparing || opening)
             .accessibilityIdentifier("shareOriginal")
             if me?.canShare == true && document.ownerActions && document.deleted != true {
                 Button {
                     run {
-                        guard let api = store.api else { return }
-                        let link = try await api.createShareLink(document.id, expires: Calendar.current.date(byAdding: .day, value: 30, to: Date()))
-                        if let url = URL(string: link.url) { sharing = [url] }
+                        preparing = true
+                        defer { preparing = false }
+                        if let link = try await page.publicLink(until: Calendar.current.date(byAdding: .day, value: 30, to: Date())) { sharing = link }
                     }
                 } label: {
                     Label("Share a link (30 days)", systemImage: "link")
                 }
+                .disabled(preparing || busy)
             }
-            if canFile && me?.hasInbox == true && document.deleted != true {
+            // from a text MatPaper has not read nothing could be analysed
+            if canFile && me?.hasInbox == true && document.deleted != true && !document.isUnread {
                 Button {
                     asking = .analyze
                 } label: {
@@ -647,6 +674,7 @@ struct DocumentView: View {
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
+                .tint(.red)
                 .accessibilityIdentifier("delete")
             }
         } label: {
@@ -673,40 +701,33 @@ struct DocumentView: View {
 
     // MARK: - actions
 
-    private func reload() async {
-        guard let api = store.api else { return }
-        if let fresh = try? await api.document(document.id) {
-            let untouched = document.correspondent?.id == original.correspondent?.id && document.archiveNumber == original.archiveNumber
-            document = fresh
-            if untouched { original = fresh }
-        }
-        if document.isPending, store.me?.hasInbox == true {
-            suggestions = try? await api.suggestions(document.id)
-        }
-    }
-
     private func open() {
-        guard !opening else { return }
+        guard !opening, !preparing else { return }
         opening = true
+        error = nil
         Task {
             defer { opening = false }
-            do {
-                preview = try await FileCache.file(of: document, store: store)
-            } catch {
-                self.error = PaperStore.isOffline(error)
-                    ? String(localized: "This document was not opened on this iPhone before: it needs MatPaper.")
-                    : error.localizedDescription
-            }
+            if let url = await file() { preview = url }
         }
     }
 
     private func share() {
+        guard !opening, !preparing else { return }
+        preparing = true
+        error = nil
         Task {
-            do {
-                sharing = [try await FileCache.file(of: document, store: store)]
-            } catch {
-                self.error = error.localizedDescription
-            }
+            defer { preparing = false }
+            if let url = await file() { sharing = Sharing(items: [url]) }
+        }
+    }
+
+    /// The file of the document, from the iPhone or the server; nil: `error` says why not.
+    private func file() async -> URL? {
+        do {
+            return try await FileCache.file(of: document, store: store)
+        } catch {
+            self.error = PaperStore.isOffline(error) ? StatusText.notOpenedBefore : ErrorText.of(error)
+            return nil
         }
     }
 
@@ -719,47 +740,66 @@ struct DocumentView: View {
             do {
                 try await action()
             } catch {
-                self.error = error.localizedDescription
+                store.noticeSignOut(error)
+                self.error = ErrorText.of(error)
             }
         }
     }
 }
 
-/// The text MatPaper recognised, to read and copy.
+/// The text MatPaper recognised, to read and copy; while it still reads, it comes here by itself.
 struct RecognizedTextView: View {
-    let document: PaperDocument
+    let page: ShownDocument
     let store: PaperStore
     @State private var text: String?
     @State private var error: String?
 
     var body: some View {
         ScrollView {
-            if let text {
-                Text(verbatim: text.isEmpty ? String(localized: "No text was recognised.") : text)
+            if text == nil, error != nil {
+                Color.clear // the reason stands in the middle of the page
+            } else if let text {
+                Text(verbatim: text)
                     .font(.callout.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
-            } else if let error {
-                ContentUnavailableView("Not available", systemImage: "text.badge.xmark", description: Text(error))
             } else {
                 ProgressView().padding()
             }
         }
+        .overlay {
+            if text == nil, let error {
+                FailedPage(symbol: "text.badge.xmark", message: error) {
+                    self.error = nil
+                    await load()
+                }
+            }
+        }
         .navigationTitle(Text("Recognised text"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            do {
-                guard let api = store.api else { throw URLError(.userAuthenticationRequired) }
-                text = try await api.text(document.id)
-            } catch {
-                self.error = error.localizedDescription
-            }
+        .task(id: page.document.processing) {
+            await load()
+            // the page of the document lies below this one and asks no more
+            await page.follow()
+        }
+    }
+
+    private func load() async {
+        do {
+            guard let api = store.api else { throw MatProblem.signedOut }
+            let answer = try await api.text(page.document.id)
+            text = DocumentText.recognised(answer, processing: page.document.processing)
+            error = nil
+        } catch {
+            store.noticeSignOut(error)
+            // nil: the page was left, the next visit asks again
+            self.error = ErrorText.of(error)
         }
     }
 }
 
-/// The share sheet of iOS for a file or a link.
+/// The share sheet of iOS for a file, in a `.sheet`. It does not say how it ends (`ShareSheet`).
 struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
 
@@ -844,7 +884,17 @@ struct CloseDocumentKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
 
+/// The page lies beside the sidebar of the iPad, which has the switch between the connections.
+struct BesideSidebarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var isBesideSidebar: Bool {
+        get { self[BesideSidebarKey.self] }
+        set { self[BesideSidebarKey.self] = newValue }
+    }
+
     var closeDocument: (() -> Void)? {
         get { self[CloseDocumentKey.self] }
         set { self[CloseDocumentKey.self] = newValue }

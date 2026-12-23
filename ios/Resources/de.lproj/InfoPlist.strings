@@ -1,2 +1,3 @@
-"NSCameraUsageDescription" = "MatPaper scannt Briefe und Belege mit der Kamera in den Eingang deines MatPaper.";
-"NSLocalNetworkUsageDescription" = "MatPaper verbindet sich mit deinem MatPaper und den Bibliotheken auf deinem NAS im lokalen Netz.";
+"NSCameraUsageDescription" = "MatPaper scannt Briefe und Belege mit der Kamera in deinen Eingang.";
+"NSLocalNetworkUsageDescription" = "MatPaper verbindet sich im lokalen Netz mit deinem Server und deinem NAS.";
+"NSPhotoLibraryAddUsageDescription" = "MatPaper speichert die Bilder, die du teilst, in deiner Fotomediathek.";

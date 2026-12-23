@@ -2,7 +2,7 @@ import MatKit
 import QuickLook
 import SwiftUI
 
-/// The tabs of a library on a NAS: Dokumente · Eingang · Scannen · Einstellungen – as for a MatPaper, read here; ThixPaper files and edits.
+/// The tabs of a library on a NAS: Dokumente · Eingang · Scannen · Einstellungen – as for a server, read here; MatPaper on the computer files and edits.
 struct LibraryMainView: View {
     @Environment(AppModel.self) private var model
     @WideLayout private var wide
@@ -38,21 +38,56 @@ struct LibraryMainView: View {
     }
 }
 
-/// The documents of the library: the search (also in the text ThixPaper recognised), the filters, the order and the saved searches of the library.
+extension View {
+    /// Looks up the documents a list of the library shows (`NASStore.query`): anew when the filter or the library changes. While somebody types it waits for a
+    /// pause, and what was found before stays until there is something new.
+    func lookingUp(_ documents: Binding<[PaperDocument]?>, in store: NASStore, _ filter: DocumentFilter, pending: Bool? = nil) -> some View {
+        modifier(LibraryLookup(store: store, filter: filter, pending: pending, documents: documents))
+    }
+}
+
+private struct LibraryLookup: ViewModifier {
+    private struct Question: Equatable {
+        let filter: DocumentFilter
+        let changes: Int
+    }
+
+    let store: NASStore
+    let filter: DocumentFilter
+    let pending: Bool?
+    @Binding var documents: [PaperDocument]?
+    @State private var text: String?
+
+    func body(content: Content) -> some View {
+        content.task(id: Question(filter: filter, changes: store.changes)) {
+            if let text, text != filter.text { try? await Task.sleep(nanoseconds: 200_000_000) }
+            guard !Task.isCancelled else { return }
+            text = filter.text
+            let found = await store.query(filter, pending: pending)
+            if !Task.isCancelled { documents = found }
+        }
+    }
+}
+
+/// The documents of the library: the search (also in the text the computer recognised), the filters, the order and the saved searches of the library.
 struct LibraryDocumentsView: View {
     let store: NASStore
     @State private var filter = DocumentFilter()
+    @State private var found: [PaperDocument]?
     @State private var showFilter = false
 
     var body: some View {
-        let documents = store.query(filter, pending: false)
+        // the page opens with the archive as it is; nil: the first search still runs
+        let known = found ?? (filter == DocumentFilter() ? store.archive : nil)
+        let documents = known ?? []
+        let state = known == nil ? ListState.loading : ListState(count: documents.count, isKnown: store.refreshed != nil, status: store.status)
         NavigationStack {
             List {
-                StatusBanner(status: store.status, refreshed: store.refreshed)
+                if !state.isProblem { StatusBanner(store: store) }
                 if store.isNewerFormat {
-                    Label("This library has a newer format: update ThixPaper and this app.", systemImage: "exclamationmark.triangle")
+                    Label("This library has a newer format: update MatPaper on your computer and this app.", systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(MatTheme.warningText)
                 }
                 if filter.text.isEmpty && filter.isEmpty {
                     BrowseBar(filter: $filter, names: store.names)
@@ -76,13 +111,12 @@ struct LibraryDocumentsView: View {
                 }
             }
             .listStyle(.plain)
+            .lookingUp($found, in: store, filter, pending: false)
             .overlay {
-                if documents.isEmpty {
-                    if store.status == .loading && store.refreshed == nil {
-                        ProgressView()
-                    } else if filter.text.isEmpty && filter.isEmpty {
+                ListPlaceholder(state: state, retry: { await store.refresh() }) {
+                    if filter.text.isEmpty && filter.isEmpty {
                         ContentUnavailableView("No documents yet", systemImage: "doc.text",
-                                               description: Text("Scan a letter: it lands in the folder Eingang, and ThixPaper files it."))
+                                               description: Text("Scan a letter: it lands in the folder Eingang, and MatPaper on your computer files it."))
                     } else {
                         ContentUnavailableView.search
                     }
@@ -138,25 +172,26 @@ struct LibraryDocumentsView: View {
     }
 }
 
-/// What waits in the library: the files of `Eingang/` and those not taken over yet. ThixPaper takes them over (its suggestions, the template).
+/// What waits in the library: the files of `Eingang/` and those not taken over yet. MatPaper on the computer takes them over (its suggestions, the template).
 struct LibraryInboxView: View {
     let store: NASStore
     @State private var deleting: PaperDocument?
     @State private var blocking: PaperDocument?
     @State private var error: String?
+    private var state: ListState { ListState(count: store.inbox.count, isKnown: store.refreshed != nil, status: store.status) }
 
     var body: some View {
         NavigationStack {
             List {
-                StatusBanner(status: store.status, refreshed: store.refreshed)
+                if !state.isProblem { StatusBanner(store: store) }
                 Section {
-                    ForEach(store.query(DocumentFilter(), pending: true)) { document in
+                    ForEach(store.inbox) { document in
                         NavigationLink(value: document) {
                             DocumentRow(document: document, store: store, marksInbox: false)
                         }
                         .accessibilityIdentifier("inboxDocument")
                         .swipeActions(edge: .trailing) {
-                            // ThixPaper's "Löschen und sperren": the trash of the library, the content on its blocklist
+                            // the trash of the library, the content on its blocklist
                             Button {
                                 blocking = document
                             } label: {
@@ -172,19 +207,18 @@ struct LibraryInboxView: View {
                             .tint(.red)
                         }
                     }
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
                 } footer: {
                     if !store.inbox.isEmpty {
-                        Text("ThixPaper takes them over on a computer: it reads the text, suggests the filing and files them by the template of the library.")
+                        Text("MatPaper on your computer reads and files them.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .listRowSeparator(.hidden)
                     }
                 }
             }
             .listStyle(.plain)
             .overlay {
-                if store.inbox.isEmpty {
+                ListPlaceholder(state: state, retry: { await store.refresh() }) {
                     ContentUnavailableView("The inbox is empty", systemImage: "tray",
                                            description: Text("Scans go into the folder Eingang of the library."))
                 }
@@ -200,6 +234,7 @@ struct LibraryInboxView: View {
             }
             .refreshable { await store.refresh() }
             .libraryDeleteQuestion(store: store, deleting: $deleting, blocking: $blocking, error: $error)
+            .actionError($error)
         }
     }
 }
@@ -223,7 +258,7 @@ extension View {
                     .accessibilityIdentifier("confirmBlock")
             }
         } message: {
-            Text("It goes into the trash of the library. “Delete and block” also keeps a scan or an import of ThixPaper from bringing the same file in again.")
+            Text("It goes into the trash of the library. “Delete and block” also keeps a scan or an import from bringing the same file in again.")
         }
     }
 }
@@ -237,7 +272,7 @@ enum LibraryDelete {
                 try await store.delete(document, block: block)
                 then()
             } catch {
-                message.wrappedValue = error.localizedDescription
+                message.wrappedValue = NASError.text(error)
             }
         }
     }
@@ -253,9 +288,19 @@ struct LibraryDocumentView: View {
     @State private var preview: URL?
     @State private var opening = false
     @State private var sharing: [Any]?
+    /// The original is on its way for the share sheet.
+    @State private var preparing = false
     @State private var error: String?
 
     var body: some View {
+        ScrollViewReader { reader in
+            page
+                // whatever did not work, the reason stands below the picture: back to it
+                .onChange(of: error) { if error != nil { withAnimation { reader.scrollTo(ErrorSection.place, anchor: .center) } } }
+        }
+    }
+
+    private var page: some View {
         List {
             Section {
                 Button(action: open) {
@@ -264,7 +309,7 @@ struct LibraryDocumentView: View {
                         .frame(maxHeight: 360)
                         .frame(maxWidth: .infinity)
                         .overlay {
-                            if opening { ProgressView().controlSize(.large) }
+                            if opening || preparing { ProgressView().controlSize(.large) }
                         }
                 }
                 .buttonStyle(.plain)
@@ -273,16 +318,18 @@ struct LibraryDocumentView: View {
                 .listRowBackground(Color.clear)
             }
 
+            ErrorSection(message: error)
+
             if document.isPending {
                 Section {
-                    Label("Waits in the inbox of the library – ThixPaper takes it over.", systemImage: "tray")
+                    Label("Waits in the inbox of the library – MatPaper on your computer takes it over.", systemImage: "tray")
                         .foregroundStyle(.secondary)
                 }
             }
 
             Section {
                 LabeledContent("Title", value: document.title)
-                LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? String(localized: "None"))
+                LabeledContent("Date", value: document.date.flatMap(PaperDate.day).map(Format.day) ?? "–")
                 // each name opens the documents of the library that have it
                 FilingLinks(document: document) { filter, title in
                     LibraryResultsView(store: store, filter: filter, title: title)
@@ -323,7 +370,7 @@ struct LibraryDocumentView: View {
                 }
                 NavigationLink {
                     ScrollView {
-                        Text(verbatim: store.text(of: document).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "ThixPaper has not read its text yet."))
+                        Text(verbatim: recognised)
                             .font(.callout.monospaced())
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -337,7 +384,7 @@ struct LibraryDocumentView: View {
             } header: {
                 Text("Details")
             } footer: {
-                Text("Filing and editing happen in ThixPaper.")
+                Text("You file and edit in MatPaper on your computer.")
             }
 
             if !store.isNewerFormat {
@@ -346,23 +393,18 @@ struct LibraryDocumentView: View {
                         blocking = document
                     } label: {
                         Label("Delete and block", systemImage: "hand.raised.slash")
+                            .foregroundStyle(MatTheme.errorText)
                     }
                     .accessibilityIdentifier("block")
                     Button(role: .destructive) {
                         deleting = document
                     } label: {
                         Label("Delete", systemImage: "trash")
+                            .foregroundStyle(MatTheme.errorText)
                     }
                     .accessibilityIdentifier("delete")
                 } footer: {
-                    Text("Into the trash of the library, as ThixPaper does; ThixPaper brings it back or empties the trash.")
-                }
-            }
-
-            if let error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
+                    Text("Into the trash of the library. MatPaper on your computer brings it back or empties the trash.")
                 }
             }
         }
@@ -370,17 +412,10 @@ struct LibraryDocumentView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task {
-                        do {
-                            sharing = [try await store.file(of: document)]
-                        } catch {
-                            self.error = error.localizedDescription
-                        }
-                    }
-                } label: {
+                Button(action: share) {
                     Label("Share the original", systemImage: "square.and.arrow.up")
                 }
+                .disabled(preparing || opening)
                 .accessibilityIdentifier("shareOriginal")
             }
         }
@@ -394,24 +429,62 @@ struct LibraryDocumentView: View {
         .libraryDeleteQuestion(store: store, deleting: $deleting, blocking: $blocking, error: $error) { dismiss() }
     }
 
+    /// The text of the document, or why there is none.
+    private var recognised: String {
+        guard let text = store.text(of: document) else { return String(localized: "MatPaper on your computer has not read its text yet.") }
+        return text.isEmpty ? String(localized: "No text was recognised.") : text
+    }
+
     private func open() {
-        guard !opening else { return }
+        guard !opening, !preparing else { return }
         opening = true
         error = nil
         Task {
             defer { opening = false }
-            do {
-                preview = try await store.file(of: document)
-            } catch {
-                self.error = (error as? NASError)?.isTransient == true
-                    ? String(localized: "This document was not opened on this iPhone before: it needs the NAS.")
-                    : error.localizedDescription
-            }
+            if let url = await file() { preview = url }
+        }
+    }
+
+    private func share() {
+        guard !opening, !preparing else { return }
+        preparing = true
+        error = nil
+        Task {
+            defer { preparing = false }
+            if let url = await file() { sharing = [url] }
+        }
+    }
+
+    /// The file of the document, from the iPhone or the NAS; nil: `error` says why not.
+    private func file() async -> URL? {
+        do {
+            return try await store.file(of: document)
+        } catch {
+            self.error = NASError.from(error).isTransient ? StatusText.notOpenedBefore : NASError.text(error, onLooking: true)
+            return nil
         }
     }
 }
 
-/// Adding a library on a NAS: the NAS, the account, the share, the folder of the library (browsed; a folder with `.thixpaper/library.json` says so).
+/// What did not work on the page of a document: below its picture, where every action can be seen.
+struct ErrorSection: View {
+    static let place = "error"
+    let message: String?
+
+    var body: some View {
+        if let message {
+            Section {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(MatTheme.errorText)
+                    .accessibilityIdentifier("pageError")
+            }
+            .id(Self.place)
+        }
+    }
+}
+
+/// Adding a library on a NAS: the NAS, the account, the share (typed where the NAS shows none: it hides some), the folder of the library (browsed; a folder with
+/// `.thixpaper/library.json` says so).
 struct LibrarySetupView: View {
     @Environment(AppModel.self) private var model
     let onDone: () -> Void
@@ -419,7 +492,9 @@ struct LibrarySetupView: View {
     @State private var host = ""
     @State private var user = ""
     @State private var password = ""
-    @State private var shares: [String] = []
+    /// nil: nobody asked yet
+    @State private var shares: [String]?
+    @State private var typedShare = ""
     @State private var share = ""
     @State private var folder = ""
     @State private var folders: [String] = []
@@ -448,6 +523,7 @@ struct LibrarySetupView: View {
                         .textContentType(.password)
                         .accessibilityIdentifier("nasPassword")
                     Button {
+                        startOver()
                         run { shares = try await NASProbe.shares(host: host, user: user, password: password) }
                     } label: {
                         HStack {
@@ -456,21 +532,35 @@ struct LibrarySetupView: View {
                             if busy { ProgressView() }
                         }
                     }
-                    .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                    .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("nasShares")
                 } header: {
                     Text("NAS")
                 } footer: {
-                    Text("A library of ThixPaper on a share of your NAS (SMB) – no server. The password stays in the keychain of this iPhone.")
+                    Text("A MatPaper library on a share of your NAS (SMB), without a server. The password stays in the keychain of this iPhone.")
                 }
+                .disabled(busy)
 
-                if !shares.isEmpty {
+                if let shares {
                     Section {
-                        Picker("Share", selection: $share) {
-                            Text("Choose").tag("")
-                            ForEach(shares, id: \.self) { Text(verbatim: $0).tag($0) }
+                        if shares.isEmpty {
+                            Text("No shares found for this account.")
+                                .foregroundStyle(.secondary)
+                            TextField("Shared folder", text: $typedShare)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .onSubmit { choose(typedShare) }
+                                .accessibilityIdentifier("nasShareName")
+                            Button("Check") { choose(typedShare) }
+                                .disabled(typedShare.trimmingCharacters(in: Self.aroundShares).isEmpty)
+                                .accessibilityIdentifier("nasCheck")
+                        } else {
+                            Picker("Share", selection: Binding(get: { share }, set: { choose($0) })) {
+                                Text("Choose").tag("")
+                                ForEach(shares, id: \.self) { Text(verbatim: $0).tag($0) }
+                            }
+                            .accessibilityIdentifier("nasShare")
                         }
-                        .accessibilityIdentifier("nasShare")
                         if !share.isEmpty {
                             HStack {
                                 Text(verbatim: "/" + folder)
@@ -498,17 +588,14 @@ struct LibrarySetupView: View {
                     } footer: {
                         if checked {
                             if let library {
-                                Label("The library “\(library.name ?? folder)” of ThixPaper.", systemImage: "checkmark.seal")
+                                Label("The MatPaper library “\(library.name ?? folder)”.", systemImage: "checkmark.seal")
                                     .foregroundStyle(MatTheme.paperGreenText)
                             } else {
-                                Text("This folder is no ThixPaper library yet: the app shows its documents all the same; ThixPaper makes it a library when it opens it.")
+                                Text("This folder is not a MatPaper library yet. The app shows its documents all the same; MatPaper on your computer makes it a library when it opens it.")
                             }
                         }
                     }
-                    .onChange(of: share) {
-                        folder = ""
-                        browse()
-                    }
+                    .disabled(busy)
                 }
 
                 if !share.isEmpty {
@@ -523,20 +610,23 @@ struct LibrarySetupView: View {
                 if let error {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(MatTheme.errorText)
                     }
                 }
             }
             .matReadableWidth()
-            .navigationTitle(Text("Library on a NAS"))
+            // another NAS or another account: what was found belongs to the one before
+            .onChange(of: [host, user, password]) { startOver() }
+            .navigationTitle(Text("Connect NAS"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { onDone() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add", action: add)
-                        .disabled(share.isEmpty || busy)
+                    // only what the app has looked into: a name with a slip in it would be a library that never opens
+                    Button("Connect", action: add)
+                        .disabled(!checked || busy)
                         .accessibilityIdentifier("nasAdd")
                 }
             }
@@ -547,9 +637,24 @@ struct LibrarySetupView: View {
         NASAccount(connectionID: "setup", host: host.trimmingCharacters(in: .whitespaces), share: share, folder: folder, user: user, password: password)
     }
 
+    private static let aroundShares = CharacterSet(charactersIn: " /\\")
+
+    private func startOver() {
+        shares = nil
+        choose("")
+    }
+
+    private func choose(_ name: String) {
+        share = name.trimmingCharacters(in: Self.aroundShares)
+        folder = ""
+        folders = []
+        library = nil
+        browse()
+    }
+
     private func browse() {
-        guard !share.isEmpty else { return }
         checked = false
+        guard !share.isEmpty else { return }
         run {
             folders = try await NASProbe.folders(account)
             library = try await NASProbe.library(account)
@@ -574,7 +679,7 @@ struct LibrarySetupView: View {
             do {
                 try await action()
             } catch {
-                self.error = error.localizedDescription
+                self.error = NASError.text(error, onLooking: true)
             }
         }
     }

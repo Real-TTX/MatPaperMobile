@@ -101,6 +101,28 @@ final class LabelReaderTests: XCTestCase {
         XCTAssertEqual(asked, 0, "asked only after the task ran")
     }
 
+    /// Nobody waits for the answer any more: that is no error, and a label that stays in the picture is not looked up over and over.
+    func testALookupThatWasBrokenOffSaysNothing() async throws {
+        var asked = 0
+        let reader = LabelReader(ranges: [NumberRange(prefix: "ASN")]) { _ in
+            asked += 1
+            throw URLError(.cancelled)
+        }
+        let label = FoundCode(payload: "ASN00003", box: .zero)
+        reader.observe([label])
+        try await settle { reader.result == nil }
+        reader.observe([label])
+        XCTAssertNil(reader.result)
+        XCTAssertEqual(asked, 1)
+    }
+
+    func testALookupThatFailedSaysWhy() async throws {
+        let reader = LabelReader(ranges: [NumberRange(prefix: "ASN")]) { _ in throw URLError(.timedOut) }
+        reader.observe([FoundCode(payload: "ASN00003", box: .zero)])
+        let text = try XCTUnwrap(ErrorText.of(URLError(.timedOut)))
+        try await settle { reader.result == .failed(ArchiveNumber("ASN", 3), text) }
+    }
+
     private func settle(_ done: () -> Bool) async throws {
         for _ in 0..<100 where !done() {
             try await Task.sleep(nanoseconds: 10_000_000)

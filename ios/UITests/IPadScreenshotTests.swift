@@ -14,7 +14,7 @@ final class IPadScreenshotTests: IPadScreenshotCase {
     }
 
     private func launchPaper(_ look: String, narrow: Bool = false) -> XCUIApplication {
-        launch(look, narrow: narrow, extra: ["MATPAPER_FAKE_CAMERA": "1"])
+        launch(look, narrow: narrow, extra: ["MATPAPER_FAKE_CAMERA": "1", "MATPAPER_DRAFTS": "clear"])
     }
 
     func test1Light() throws {
@@ -65,6 +65,8 @@ final class IPadScreenshotTests: IPadScreenshotCase {
         item(app, "document").tap()
         XCTAssertTrue(item(app, "openFile").waitForExistence(timeout: 10), "the document shows beside the list")
         sleep(3)
+        // (with two connections: the sidebar has the switch, the page beside it the room for its title)
+        XCTAssertLessThanOrEqual(app.buttons.matching(identifier: "switcher").count, 1, "one switch between the connections is enough")
         shot(app, "ipad-01-documents-across-\(look)")
         XCUIDevice.shared.orientation = .portrait
         sleep(3)

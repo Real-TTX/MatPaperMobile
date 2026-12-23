@@ -83,7 +83,7 @@ final class ScannerTests: XCTestCase {
         #endif
     }
 
-    func testTheDocumentOnTheDeskIsFoundAndStraightened() throws {
+    func testTheDocumentOnTheDeskIsFoundAndStraightened() async throws {
         #if DEBUG
         let frame = FakeCamera.frame(sheet: 0)
         let quad = try XCTUnwrap(DocumentDetector.detect(in: XCTUnwrap(frame.cgImage), orientation: .up), "the sheet on the desk")
@@ -93,19 +93,33 @@ final class ScannerTests: XCTestCase {
         let emptyDesk = try XCTUnwrap(FakeCamera.frame(sheet: nil).cgImage)
         XCTAssertNil(DocumentDetector.detect(in: emptyDesk, orientation: .up), "an empty desk")
 
-        let page = ScanPage.from(frame)
-        XCTAssertNotEqual(page.quad, .full)
-        let size = page.rendered.size
+        let folder = DraftFolder.new(in: FileManager.default.temporaryDirectory.appendingPathComponent("desk-\(UUID().uuidString)", isDirectory: true))
+        defer { folder.remove() }
+        let draft = await ScanDraft(folder: folder)
+        try await draft.add(frame)
+        let pages = await draft.pages
+        var page = try XCTUnwrap(pages.first)
+        XCTAssertNotEqual(page.settings.quad, .full)
+        let size = try page.rendered().size
         XCTAssertEqual(size.width / size.height, 760.0 / 1074, accuracy: 0.06, "straightened to the shape of the sheet")
 
         // turned and looked at otherwise, from the same original
-        let turned = page.with(rotation: 1)
-        XCTAssertEqual(turned.rendered.size.width, size.height, accuracy: 2)
+        let found = page.settings
+        page.settings.rotation = 1
+        XCTAssertEqual(try page.rendered().size.width, size.height, accuracy: 2)
+        let original = try page.picture()
         for filter in PageFilter.allCases {
-            XCTAssertNotNil(PageRenderer.render(page.original, quad: page.quad, rotation: 0, filter: filter), filter.rawValue)
+            XCTAssertNotNil(PageRenderer.render(original, quad: found.quad, rotation: 0, filter: filter), filter.rawValue)
         }
-        XCTAssertEqual(page.with(quad: .full).rendered.size.width, frame.size.width, accuracy: 2, "the whole photo")
+        page.settings = ScanPage.Settings(quad: .full)
+        XCTAssertEqual(try page.rendered().size.width, frame.size.width, accuracy: 2, "the whole photo")
         #endif
+    }
+
+    /// Vision refuses the picture (this one is too small, on a full iPhone it may be any): there is no suggestion then, and the scan goes on.
+    func testAPictureVisionCannotReadHasNoTitle() async {
+        let title = await TitleSuggestion.suggest(from: TestPicture.image(CGSize(width: 1, height: 1)))
+        XCTAssertNil(title)
     }
 
     func testAPhotoTakenSidewaysIsMadeUpright() throws {

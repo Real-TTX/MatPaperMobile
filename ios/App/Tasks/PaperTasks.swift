@@ -3,7 +3,7 @@ import MatKit
 
 // MatPaper's own imports and exports (MatPaper docs/API.md "Import, export and connections"): instance-wide, for administrators – `/me` lists
 // the feature `tasks`. The phone shows them, runs and stops them, switches them on and off, starts a rule over and shows the history with its log
-// (as ThixPaper's page Aufgaben › In MatPaper); the forms of a rule (mailboxes, shares, passwords) stay in MatPaper's browser.
+// (as MatPaper Desktop's page Aufgaben › In MatPaper); the forms of a rule (mailboxes, shares, passwords) stay in MatPaper in the browser.
 
 /// The latest run of a task as the lists give it.
 struct TaskRunInfo: Codable, Hashable, Sendable {
@@ -36,8 +36,14 @@ struct MailSource: Codable, Hashable, Sendable {
     var fromFilter: String?
     var toFilter: String?
     var subjectFilter: String?
+    /// Regular expressions the sender and the subject have to match besides.
+    var senderRegex: String?
+    var subjectRegex: String?
     var attachmentExtensions: String?
     var importBodyAsPdf: Bool?
+    /// What happens to a mail afterwards; `markSeen`, `flag` and `move` only in an IMAP mailbox.
+    var markSeen: Bool?
+    var flag: Bool?
     var postAction: String?
     var moveToFolder: String?
 }
@@ -127,6 +133,8 @@ struct ImportGroup: Codable, Hashable, Identifiable, Sendable {
 /// An export task: a copy of chosen documents into a storage location, or a backup.
 struct ExportTask: Codable, Hashable, Identifiable, Sendable {
     struct Backup: Codable, Hashable, Sendable {
+        /// It goes to MatCloud: `targetPath` is empty then, or the folder it went into before. An older MatPaper does not say.
+        var toMatCloud: Bool?
         var targetPath: String?
         var includeConfig: Bool?
         var includeDocuments: Bool?
@@ -195,7 +203,7 @@ struct ImportedDocuments: Codable, Sendable {
     var items: [Item]
 }
 
-/// The dry run of a rule: what it would pick up now.
+/// The dry run of a rule: what in its source matches it, also what it has brought in already (MatPaper leaves out where the rule stopped).
 struct ImportPreview: Codable, Sendable {
     struct Item: Codable, Hashable, Sendable {
         var title: String?
@@ -206,8 +214,10 @@ struct ImportPreview: Codable, Sendable {
 
     var ok: Bool
     var error: String?
+    /// How many match, of how many it looked at.
     var total: Int?
     var scanned: Int?
+    /// There is more in the source than it looked at.
     var truncated: Bool?
     var items: [Item]?
 }
@@ -275,8 +285,7 @@ extension PaperAPI {
 
     func previewImport(_ id: Int64, window: Int = 500) async throws -> ImportPreview {
         let body = JSONValue.object(["window": .int(Int64(window))]).encoded()
-        let (data, _) = try await client.send(client.request("tasks/imports/\(id)/preview", method: "POST", json: body))
-        return try MatClient.decoder.decode(ImportPreview.self, from: data)
+        return try MatClient.decoder.decode(ImportPreview.self, from: await ask("POST", "tasks/imports/\(id)/preview", json: body))
     }
 
     /// The history, newest first; `state` `failed`, `running` … or nil for all.
@@ -303,7 +312,7 @@ extension PaperAPI {
     }
 }
 
-/// A schedule of MatPaper (five cron fields in the time zone of the instance) in words, as ThixPaper says it.
+/// A schedule of MatPaper (five cron fields in the time zone of the instance) in words, as MatPaper Desktop says it.
 enum CronText {
     static func describe(_ cron: String?) -> String {
         guard let cron = cron?.trimmingCharacters(in: .whitespaces), !cron.isEmpty else {

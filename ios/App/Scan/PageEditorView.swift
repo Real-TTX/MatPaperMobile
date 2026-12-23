@@ -3,71 +3,47 @@ import SwiftUI
 
 /// A page after the scan: the photo with the outline of the document – each corner dragged where it belongs (a loupe shows the corner under the finger) –,
 /// turned, its look (document, photo, gray, black and white), or the outline found anew or the whole photo. The original stays: everything can change
-/// until the upload.
+/// until the upload. It is read from the draft while the editor is open.
 struct PageEditorView: View {
-    @Binding var page: ScanPage
+    let page: ScanPage
+    let onDone: (ScanPage.Settings) async -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var quad: Quad
-    @State private var rotation: Int
-    @State private var filter: PageFilter
+    @State private var original: UIImage?
+    @State private var unreadable = false
+    @State private var edit: PageEdit
     @State private var dragging: Int?
-    @State private var showResult = false
+    /// How the page will look; while a new one is drawn the last one stays.
     @State private var result: UIImage?
+    @State private var drawing = false
+    @State private var finding = false
+    /// Counts the searches without a document: a line says so for a moment.
+    @State private var misses = 0
+    @State private var isMissing = false
     @State private var saving = false
 
-    init(page: Binding<ScanPage>) {
-        _page = page
-        _quad = State(initialValue: page.wrappedValue.quad)
-        _rotation = State(initialValue: page.wrappedValue.rotation)
-        _filter = State(initialValue: page.wrappedValue.filter)
+    init(page: ScanPage, onDone: @escaping (ScanPage.Settings) async -> Void) {
+        self.page = page
+        self.onDone = onDone
+        _edit = State(initialValue: PageEdit(page.settings))
     }
-
-    private var image: UIImage { page.original }
-    private var frame: CGSize { CGSize(width: image.size.width, height: image.size.height) }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
-                if showResult {
-                    Group {
-                        if let result {
-                            Image(uiImage: result).resizable().scaledToFit()
-                        } else {
-                            ProgressView()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .task(id: "\(quad.hashValue)-\(rotation)-\(filter.rawValue)") {
-                        result = nil
-                        let original = image, quad = quad, rotation = rotation, filter = filter
-                        result = await Task.detached(priority: .userInitiated) {
-                            PageRenderer.render(original, quad: quad, rotation: rotation, filter: filter)
-                        }.value
-                    }
+            Group {
+                if let original {
+                    editor(original)
+                } else if unreadable {
+                    ContentUnavailableView("The page could not be read.", systemImage: "exclamationmark.triangle")
                 } else {
-                    corners
-                }
-
-                Picker("Look", selection: $filter) {
-                    ForEach(PageFilter.allCases, id: \.self) { filter in
-                        Text(filter.title).tag(filter)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("pageFilter")
-
-                HStack(spacing: 10) {
-                    tool("rotate.left", String(localized: "Turn left")) { rotation = (rotation + 3) % 4 }
-                    tool("rotate.right", String(localized: "Turn right")) { rotation = (rotation + 1) % 4 }
-                    tool("viewfinder", String(localized: "Find again")) {
-                        if let cgImage = image.cgImage, let found = DocumentDetector.detect(in: cgImage, orientation: .up) { quad = found }
-                    }
-                    tool("rectangle", String(localized: "Whole photo")) { quad = .full }
-                    tool(showResult ? "crop" : "eye", showResult ? String(localized: "Corners") : String(localized: "Preview")) { showResult.toggle() }
-                        .accessibilityIdentifier("pagePreview")
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .padding()
+            .task {
+                guard original == nil else { return }
+                let page = page
+                original = await Task.detached(priority: .userInitiated) { try? page.picture() }.value
+                unreadable = original == nil
+            }
             .navigationTitle(Text("Edit the page"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -79,6 +55,7 @@ struct PageEditorView: View {
                         ProgressView()
                     } else {
                         Button("Done") { save() }
+                            .disabled(original == nil)
                             .accessibilityIdentifier("pageDone")
                     }
                 }
@@ -86,21 +63,119 @@ struct PageEditorView: View {
         }
     }
 
+    private func editor(_ image: UIImage) -> some View {
+        VStack(spacing: 14) {
+            Group {
+                if edit.showsResult {
+                    preview(of: image)
+                } else {
+                    corners(of: image)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if isMissing {
+                    Text("No document found")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 12)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("noDocumentFound")
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: isMissing)
+            .task(id: misses) {
+                guard misses > 0 else { return }
+                isMissing = true
+                try? await Task.sleep(for: .seconds(2.5))
+                if !Task.isCancelled { isMissing = false }
+            }
+
+            Picker("Look", selection: $edit.filter) {
+                ForEach(PageFilter.allCases, id: \.self) { filter in
+                    Text(filter.title).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("pageFilter")
+
+            HStack(spacing: 10) {
+                // the short words below the symbols say too little without the picture
+                tool("rotate.left", String(localized: "Turn left")) { edit.turn(-1) }
+                    .accessibilityLabel(Text("Turn to the left"))
+                    .accessibilityIdentifier("turnLeft")
+                tool("rotate.right", String(localized: "Turn right")) { edit.turn(1) }
+                    .accessibilityLabel(Text("Turn to the right"))
+                    .accessibilityIdentifier("turnRight")
+                tool("viewfinder", String(localized: "Find again")) { find(in: image) }
+                    .disabled(finding)
+                    .accessibilityLabel(Text("Find the document again"))
+                    .accessibilityIdentifier("findAgain")
+                tool("rectangle", String(localized: "Whole photo")) { edit.outline(.full) }
+                    .accessibilityLabel(Text("Use the whole photo"))
+                    .accessibilityIdentifier("wholePhoto")
+                tool(edit.showsResult ? "crop" : "eye", edit.showsResult ? String(localized: "Corners") : String(localized: "Preview")) { edit.showsResult.toggle() }
+                    .accessibilityIdentifier("pagePreview")
+            }
+        }
+        .padding()
+    }
+
+    /// The page as it goes into the PDF.
+    private func preview(of image: UIImage) -> some View {
+        Group {
+            if let result {
+                Image(uiImage: result).resizable().scaledToFit()
+            } else {
+                Color.clear
+            }
+        }
+        .overlay { if drawing { ProgressView().controlSize(.large) } }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Preview"))
+        .accessibilityIdentifier("pageResult")
+        .task(id: edit.settings) {
+            drawing = true
+            let settings = edit.settings
+            let drawn = await Task.detached(priority: .userInitiated) { PageRenderer.render(image, settings) }.value
+            // turned once more meanwhile: the next one is being drawn
+            guard !Task.isCancelled else { return }
+            result = drawn
+            drawing = false
+        }
+    }
+
+    /// Looks for the document once more, away from the main thread: a photo of twelve megapixels takes its time.
+    private func find(in image: UIImage) {
+        guard let picture = image.cgImage, !finding else { return }
+        finding = true
+        isMissing = false
+        Task {
+            let quad = await Task.detached(priority: .userInitiated) { DocumentDetector.detect(in: picture, orientation: .up) }.value
+            finding = false
+            if !edit.found(quad) { misses += 1 }
+        }
+    }
+
     /// The photo with the outline and a handle at each corner.
-    private var corners: some View {
-        GeometryReader { geometry in
+    private func corners(of image: UIImage) -> some View {
+        let frame = image.size
+        return GeometryReader { geometry in
             let map = PictureMapping(frame: frame, view: geometry.size, fit: true)
             ZStack {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                QuadShape(quad: quad, frame: frame, fit: true)
+                QuadShape(quad: edit.settings.quad, frame: frame, fit: true)
                     .fill(MatTheme.paperGreen.opacity(0.18))
-                QuadShape(quad: quad, frame: frame, fit: true)
+                QuadShape(quad: edit.settings.quad, frame: frame, fit: true)
                     .stroke(MatTheme.paperGreen, lineWidth: 2.5)
+                if finding { ProgressView().controlSize(.large) }
                 ForEach(0..<4, id: \.self) { index in
-                    let point = map.point(quad.corners[index])
+                    let point = map.point(edit.settings.quad.corners[index])
                     Circle()
                         .fill(.white)
                         .overlay(Circle().stroke(MatTheme.paperGreen, lineWidth: 3))
@@ -117,14 +192,14 @@ struct PageEditorView: View {
                             .onEnded { _ in dragging = nil })
                         .accessibilityElement()
                         .accessibilityLabel(Text(Self.cornerNames[index]))
-                        .accessibilityAdjustableAction { direction in
-                            let step: CGFloat = direction == .increment ? 0.01 : -0.01
-                            let corner = quad.corners[index]
-                            move(index, to: CGPoint(x: corner.x + step, y: corner.y + step))
-                        }
+                        // each direction by itself: up and down in one swipe would move it along the diagonal only
+                        .accessibilityAction(named: Text("Left")) { nudge(index, -1, 0) }
+                        .accessibilityAction(named: Text("Right")) { nudge(index, 1, 0) }
+                        .accessibilityAction(named: Text("Up")) { nudge(index, 0, -1) }
+                        .accessibilityAction(named: Text("Down")) { nudge(index, 0, 1) }
                 }
                 if let dragging {
-                    Loupe(image: image, center: quad.corners[dragging])
+                    Loupe(image: image, center: edit.settings.quad.corners[dragging])
                         .position(x: geometry.size.width / 2, y: 70)
                 }
             }
@@ -136,9 +211,15 @@ struct PageEditorView: View {
     private static let cornerNames = [String(localized: "Top left corner"), String(localized: "Top right corner"),
                                       String(localized: "Bottom right corner"), String(localized: "Bottom left corner")]
 
+    /// A corner moved by a hundredth of the photo, for whoever does not drag.
+    private func nudge(_ index: Int, _ x: CGFloat, _ y: CGFloat) {
+        let corner = edit.settings.quad.corners[index]
+        move(index, to: CGPoint(x: corner.x + x / 100, y: corner.y + y / 100))
+    }
+
     /// A corner dragged: kept on the photo, and only where the outline stays a proper quadrilateral.
     private func move(_ index: Int, to point: CGPoint) {
-        var next = quad
+        var next = edit.settings.quad
         let clamped = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
         switch index {
         case 0: next.topLeft = clamped
@@ -146,7 +227,7 @@ struct PageEditorView: View {
         case 2: next.bottomRight = clamped
         default: next.bottomLeft = clamped
         }
-        if next.isConvex && next.area > 0.01 { quad = next }
+        if next.isConvex && next.area > 0.01 { edit.outline(next) }
     }
 
     private func tool(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
@@ -162,10 +243,8 @@ struct PageEditorView: View {
 
     private func save() {
         saving = true
-        let page = page, quad = quad, rotation = rotation, filter = filter
         Task {
-            let edited = await Task.detached(priority: .userInitiated) { page.with(quad: quad, rotation: rotation, filter: filter) }.value
-            self.page = edited
+            await onDone(edit.settings)
             saving = false
             dismiss()
         }

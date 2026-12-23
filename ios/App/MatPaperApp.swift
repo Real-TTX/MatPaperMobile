@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 enum AppRoute: Equatable {
     case tab(MainTab)
     case scan
+    /// Pages taken elsewhere (the label scanner of the documents, switched to documents): their draft, to be uploaded on the page Scan.
+    case scanned(String)
     case document(Int64)
 }
 
@@ -56,21 +58,37 @@ final class AppModel {
     static let shared = AppModel()
 
     private(set) var connections: [Connection] = []
+    /// The connections are known. iOS may start the app before the iPhone was unlocked for the first time, and none can be read then (`Connections.read`): that is no
+    /// reason to change what is chosen, what the widgets show or what is kept of them.
+    private(set) var isLoaded = false
     private(set) var currentID: String?
     private(set) var stores: [String: PaperStore] = [:]
     private(set) var libraries: [String: NASStore] = [:]
     var tab: MainTab = .documents
+    /// The connection the person connects again: its sheet lies over everything (`ReconnectSheet`), for the line that offers it goes with the next answer.
+    var reconnecting: Connection?
     /// A route the views follow once (a widget opened the scanner).
     var pendingRoute: AppRoute?
 
-    let uploads = UploadService.shared
+    let uploads: UploadService
 
     var current: PaperStore? { currentID.flatMap { stores[$0] } }
     /// The library on a NAS shown (nil when a MatPaper is shown).
     var currentLibrary: NASStore? { currentID.flatMap { libraries[$0] } }
+    /// The MatPaper shown no longer takes the key of this iPhone, or a library its password.
+    var isSignedOut: Bool { currentID.map(state(of:)) == .signedOut }
     var currentConnection: Connection? { connections.first { $0.id == currentID } }
 
-    private init() {
+    /// A library of a connection: in the tests one whose share lies in the memory.
+    private let makeLibrary: @MainActor (Connection) -> NASStore
+
+    init(uploads: UploadService = .shared, library: @escaping @MainActor (Connection) -> NASStore = { NASStore(connection: $0) }) {
+        self.uploads = uploads
+        makeLibrary = library
+        PaperAPI.forgetKeptAnswers()
+        #if DEBUG
+        FakeScan.forgetLists()
+        #endif
         reload()
         uploads.onFinished = { [weak self] item in
             guard let self else { return }
@@ -80,14 +98,42 @@ final class AppModel {
                 Task { await library.refresh() }
             }
         }
+        #if DEBUG
+        FakeScan.startOver()
+        #endif
+        tidyUp()
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ensureLoaded() }
+        }
     }
 
-    /// The connections as they are stored (the app group), a store for each.
+    /// What earlier starts of the app left behind: files the queue lost sight of, and what is kept of connections that are gone.
+    private func tidyUp() {
+        uploads.recover()
+        guard isLoaded else { return }
+        #if DEBUG
+        // those of a test say nothing about what lies here
+        if Connections.memory != nil { return }
+        #endif
+        Leftovers.clear(known: Set(connections.map(\.id)))
+    }
+
+    /// Reads the connections once more when they could not be read at the start: the iPhone was unlocked, or somebody opens the app.
+    func ensureLoaded() {
+        guard !isLoaded else { return }
+        AppGroup.defaults.synchronize()
+        reload()
+        if isLoaded { tidyUp() }
+    }
+
+    /// The connections as they are stored (the app group), a store for each. While they cannot be read, what is known stays.
     func reload() {
-        connections = Connections.all()
+        guard let kept = Connections.read() else { return }
+        isLoaded = true
+        connections = kept
         for connection in connections {
             if connection.isNAS {
-                if libraries[connection.id] == nil { libraries[connection.id] = NASStore(connection: connection) }
+                if libraries[connection.id] == nil { libraries[connection.id] = makeLibrary(connection) }
                 libraries[connection.id]?.connection = connection
             } else {
                 if stores[connection.id] == nil { stores[connection.id] = PaperStore(connection: connection) }
@@ -106,19 +152,28 @@ final class AppModel {
             currentID = connections.first?.id
             Connections.currentID = currentID
         }
+        leaveTasksIfGone()
+    }
+
+    /// The tasks belong to an administrator of a MatPaper: another connection, or rights that are gone, and there is no such page any more.
+    func leaveTasksIfGone() {
+        if tab == .tasks, current?.me?.managesTasks != true { tab = .documents }
     }
 
     func select(_ id: String) {
         guard connections.contains(where: { $0.id == id }) else { return }
         currentID = id
         Connections.currentID = id
+        leaveTasksIfGone()
         Task { await refreshCurrent() }
         WidgetSummary.publish()
     }
 
     /// A sign-in: a new connection, or the one of that server and account gets the new key.
     func connected(server: URL, token: String, accountName: String) {
-        let existing = connections.first { $0.serverURL == server && ($0.accountName ?? "") == accountName }
+        let existing = connections.first { connection in
+            connection.serverURL.map { MatServer.same($0, server) } == true && (connection.accountName ?? "") == accountName
+        }
         let connection = existing ?? Connection(id: UUID().uuidString.lowercased(), name: Connections.suggestedName(for: server),
                                                 server: server.absoluteString, accountName: accountName)
         Connections.setToken(token, for: connection.id)
@@ -126,21 +181,26 @@ final class AppModel {
         stores[connection.id] = nil
         reload()
         select(connection.id)
+        uploads.connected(connection)
     }
 
     func rename(_ id: String, to name: String) {
         guard var connection = connections.first(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        connection.name = trimmed.isEmpty ? Connections.suggestedName(for: connection.serverURL ?? URL(string: "https://matpaper")!) : trimmed
+        connection.name = trimmed.isEmpty ? Connections.suggestedName(for: connection, library: libraries[id]?.libraryName) : trimmed
         Connections.put(connection)
         reload()
     }
 
+    /// Forgets a connection. What still waits for it stays in the queue: it goes on when the same place is connected again, or the person sends it elsewhere.
     func remove(_ id: String) {
+        if let connection = connections.first(where: { $0.id == id }) { Outbox.noteTarget(of: connection) }
         stores[id]?.forget()
         libraries[id]?.forget()
         Connections.remove(id)
+        ConnectionFeatures.forget { $0 == id }
         reload()
+        uploads.disconnected(id)
         Task { await refreshCurrent() }
         WidgetSummary.publish()
     }
@@ -152,7 +212,29 @@ final class AppModel {
         libraries[connection.id] = nil
         reload()
         select(connection.id)
+        uploads.connected(connection)
     }
+
+    /// The new password of a library on a NAS. It is kept only once the NAS has taken it – a slip in it would replace the one that works –, and what was refused
+    /// with the old one goes again.
+    func changePassword(_ password: String, for id: String) async throws {
+        guard let library = libraries[id] else { return }
+        try await library.check(password)
+        guard let connection = connections.first(where: { $0.id == id }) else { return }
+        Connections.setPassword(password, for: id)
+        // the one that is open was signed in with the old password
+        await library.closeConnection()
+        uploads.connected(connection)
+        await library.refresh()
+    }
+
+    /// Asks one connection anew, shown or not.
+    func refresh(_ id: String) async {
+        await stores[id]?.refresh()
+        await libraries[id]?.refresh()
+    }
+
+    func state(of id: String) -> ConnectionState { stores[id]?.state ?? libraries[id]?.state ?? .unknown }
 
     func refreshCurrent() async {
         if let library = currentLibrary {
@@ -163,6 +245,7 @@ final class AppModel {
     }
 
     func becameActive() {
+        ensureLoaded()
         uploads.resume()
         Task {
             await refreshCurrent()
@@ -172,12 +255,22 @@ final class AppModel {
 
     func wentToBackground() {
         WidgetSummary.publish()
-        libraries.values.forEach { $0.closeConnection() }
+        let libraries = Array(libraries.values)
+        guard !libraries.isEmpty else { return }
+        Task {
+            await BackgroundTime.with("The end of what runs on the NAS") {
+                // all at once: the walk of one library ends while another one still writes
+                let closing = libraries.map { library in Task { await library.closeConnection() } }
+                for task in closing { await task.value }
+            }
+        }
     }
 
     /// `matpaper://scan`, `matpaper://inbox`, `matpaper://documents`, `matpaper://document/<id>?connection=<id>`.
     func open(_ url: URL) {
         guard url.scheme == "matpaper" else { return }
+        // the link may come before the app is told that it is in front
+        ensureLoaded()
         let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         if let connection = parts?.queryItems?.first(where: { $0.name == "connection" })?.value, connection != currentID {
             select(connection)
@@ -196,9 +289,9 @@ final class AppModel {
         switch route {
         case .tab(let tab):
             self.tab = tab
-        case .scan:
+        case .scan, .scanned:
             tab = .scan
-            pendingRoute = .scan
+            pendingRoute = route
         case .document:
             tab = .documents
             pendingRoute = route

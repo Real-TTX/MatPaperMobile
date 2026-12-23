@@ -8,7 +8,7 @@ import UIKit
 struct HoldButton<Content: View>: View {
     var role: ButtonRole?
     /// VoiceOver's name of the hold ("Delete and block now").
-    let holdName: LocalizedStringKey
+    let holdName: String
     let tap: () -> Void
     let hold: () -> Void
     @ViewBuilder let label: () -> Content
@@ -32,6 +32,6 @@ struct HoldButton<Content: View>: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tap() }
-            .accessibilityAction(named: Text(holdName)) { hold() }
+            .accessibilityAction(named: Text(verbatim: holdName)) { hold() }
     }
 }

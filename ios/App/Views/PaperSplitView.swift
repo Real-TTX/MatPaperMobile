@@ -8,19 +8,17 @@ import SwiftUI
 struct PaperSplitView: View {
     let store: PaperStore
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var sidebarWidth = SidebarWidth.usual
     @State private var documentID: Int64?
-    @State private var inboxID: Int64?
-    /// The document the review started at (its page is made anew only when another one is chosen in the list).
-    @State private var reviewStart: Int64?
-    /// The document the review shows now (marked in the list).
-    @State private var reviewShown: Int64?
+    @State private var choice = InboxChoice()
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var width: CGFloat = 0
 
     /// The columns shown: held across (1100 points or more) the sidebar, the list and the document; upright the list and the document (the sidebar
     /// comes in by its button). iPadOS's own choice showed only the empty document across.
     private var standard: NavigationSplitViewVisibility {
-        width >= 1100 ? .all : .doubleColumn
+        SidebarWidth.showsAll(in: width, isLarge: typeSize.isAccessibilitySize, scaled: sidebarWidth) ? .all : .doubleColumn
     }
 
     var body: some View {
@@ -29,15 +27,18 @@ struct PaperSplitView: View {
                 NavigationSplitView(columnVisibility: $columns) {
                     sidebar
                 } content: {
-                    if model.tab == .inbox {
-                        InboxView(store: store, selection: $inboxID) { first in
-                            inboxID = first
-                            reviewStart = first
-                            withAnimation { columns = .detailOnly }
+                    Group {
+                        if model.tab == .inbox {
+                            InboxView(store: store, selection: chosen, decided: { choice.decided($0, next: $1) }) { first in
+                                choice.review(from: first)
+                                withAnimation { columns = .detailOnly }
+                            }
+                        } else {
+                            DocumentsView(store: store, selection: $documentID)
                         }
-                    } else {
-                        DocumentsView(store: store, selection: $documentID)
                     }
+                    // iPadOS gives it 340 points: upright "Dokumente" was cut off between the button of the sidebar and the three of the list
+                    .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
                 } detail: {
                     NavigationStack {
                         if model.tab == .inbox {
@@ -53,18 +54,15 @@ struct PaperSplitView: View {
                 } detail: {
                     switch model.tab {
                     case .scan: ScanView(connectionID: store.connection.id)
-                    case .tasks: TasksView(store: store)
+                    case .tasks where store.me?.managesTasks == true: TasksView(store: store)
                     default: SettingsView()
                     }
                 }
             }
         }
-        .onChange(of: inboxID) { _, id in
-            // a document chosen in the list (not the one the review moved on to): a waiting one starts the review there, an ignored one its page
-            guard id != reviewShown else { return }
-            reviewStart = id.flatMap { id in store.inbox.contains { $0.id == id } ? id : nil }
-        }
+        .environment(\.isBesideSidebar, true)
         .onChange(of: model.tab) { _, _ in columns = standard }
+        .onChange(of: typeSize) { if columns != .detailOnly { columns = standard } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { new in
             width = new
             // the review one by one keeps the whole width
@@ -72,8 +70,13 @@ struct PaperSplitView: View {
         }
     }
 
+    /// The row marked in the inbox.
+    private var chosen: Binding<Int64?> {
+        Binding(get: { choice.id }, set: { id in choice.choose(id, isWaiting: store.inbox.contains { $0.id == id }) })
+    }
+
     private var sidebar: some View {
-        PaperSidebar(inboxCount: store.inbox.count, managesTasks: store.me?.managesTasks == true)
+        PaperSidebar(inboxCount: store.total(of: .waiting), managesTasks: store.me?.managesTasks == true)
     }
 
     @ViewBuilder
@@ -89,23 +92,49 @@ struct PaperSplitView: View {
 
     @ViewBuilder
     private var inboxDetail: some View {
-        if let reviewStart {
-            InboxReviewView(store: store, start: store.inbox.first { $0.id == reviewStart } ?? store.inbox.first) { shown in
-                reviewShown = shown
-                if let shown { inboxID = shown }
-            }
-            .id(reviewStart)
-            .environment(\.closeDocument) {
-                inboxID = nil
-                self.reviewStart = nil
-                withAnimation { columns = standard }
-            }
-        } else if let inboxID, let document = store.ignored.first(where: { $0.id == inboxID }) {
+        if let start = choice.start {
+            InboxReviewView(store: store, start: store.inbox.first { $0.id == start } ?? store.inbox.first) { choice.shows($0) }
+                .id(choice.round)
+                .environment(\.closeDocument) {
+                    choice.close()
+                    withAnimation { columns = standard }
+                }
+        } else if let id = choice.id, let document = store.ignored.first(where: { $0.id == id }) {
             DocumentView(document: document, store: store)
-                .id(inboxID)
-                .environment(\.closeDocument) { self.inboxID = nil }
+                .id(id)
+                .environment(\.closeDocument) { choice.close() }
         } else {
             ContentUnavailableView("No document chosen", systemImage: "tray", description: Text("Choose a document in the list."))
+                // the ignored one that was open went back into the inbox: marked there, a tap would not open it
+                .onAppear { choice.close() }
+        }
+    }
+}
+
+/// How wide the sidebar is with the largest sizes of the text: iPadOS leaves it as it is, and "Einstellungen" was broken off in the middle of the word. Its text grows
+/// up to the third of these sizes – 40 points –, for which that word has just enough room.
+enum SidebarWidth {
+    /// Grows with the text.
+    static let usual: CGFloat = 165
+
+    /// More than 390 points would leave the page beside it too little.
+    static func points(scaled: CGFloat) -> CGFloat { min(390, max(320, scaled)) }
+
+    /// Whether the sidebar, a list and a document have room beside each other.
+    static func showsAll(in width: CGFloat, isLarge: Bool, scaled: CGFloat) -> Bool {
+        isLarge ? width - points(scaled: scaled) >= 820 : width >= 1100
+    }
+}
+
+private struct SidebarColumn: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var width = SidebarWidth.usual
+
+    func body(content: Content) -> some View {
+        if typeSize.isAccessibilitySize {
+            content.navigationSplitViewColumnWidth(SidebarWidth.points(scaled: width))
+        } else {
+            content
         }
     }
 }
@@ -131,12 +160,16 @@ struct PaperSidebar: View {
                 row("Settings", "gearshape", .settings)
             }
         }
+        .matSidebar(fill: MatTheme.paperGreen, symbols: MatTheme.paperGreenText)
+        .modifier(SidebarColumn())
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         // never the name of a connection here: it is often the address of a server
         .navigationTitle(Text(verbatim: "MatPaper"))
         .toolbar {
             if model.connections.count > 1 {
                 ToolbarItem(placement: .topBarLeading) {
                     ConnectionSwitcher()
+                        .environment(\.isBesideSidebar, false)
                 }
             }
         }
@@ -167,5 +200,6 @@ struct LibrarySplitView: View {
             default: LibraryDocumentsView(store: store)
             }
         }
+        .environment(\.isBesideSidebar, true)
     }
 }

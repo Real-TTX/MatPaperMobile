@@ -1,5 +1,6 @@
 import Foundation
 import MatKit
+import os
 
 /// What the app, its share extension and its widgets keep together: the app group (the connections, the outbox, the widgets' summary) and the keychain
 /// group (the keys of the device sign-in).
@@ -24,7 +25,7 @@ enum AppGroup {
 }
 
 /// A place of documents the app works with: a **MatPaper** (its address and the account that allowed this iPhone; the key of the device `mp_…` is
-/// in the keychain) or a **library on a NAS** – a folder of a share over SMB in ThixPaper's format (`.matpaper.json` beside each file,
+/// in the keychain) or a **library on a NAS** – a folder of a share over SMB in MatPaper Desktop's format (`.matpaper.json` beside each file,
 /// `.thixpaper/`), no server (the password is in the keychain). Never a secret in this record.
 struct Connection: Codable, Identifiable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable {
@@ -64,38 +65,40 @@ struct Connection: Codable, Identifiable, Hashable, Sendable {
 enum Connections {
     private static let key = "connections"
     private static let currentKey = "connections.current"
+    /// Lists this version of the app could not read when it had to write a new one, each as it was.
+    private static let unreadableKey = "connections.unreadable"
 
-    static func all() -> [Connection] {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["MATPAPER_RESET"] == "1" {
-            return resetList
-        }
-        #endif
+    static func all() -> [Connection] { read() ?? [] }
 
-        var list = stored()
+    /// Nil: nobody can tell. There was never one – or iOS started the app before the iPhone was unlocked for the first time since its start (it warms apps up after
+    /// a restart), and neither the list nor the keychain can be read yet. Nothing is changed or cleaned up on that ground.
+    static func read() -> [Connection]? {
         #if DEBUG
-        list = withTestConnection(list)
+        if isListLocked { return nil }
+        if let memory { return memory }
+        return withTestConnection(stored())
+        #else
+        return stored()
         #endif
-        return list
     }
 
-    private static func stored() -> [Connection] {
-        guard let data = AppGroup.defaults.data(forKey: key), let list = try? JSONDecoder().decode([Connection].self, from: data) else {
-            return []
-        }
-
-        return list
+    /// `defaults`: where they are kept (the tests have a place of their own).
+    static func stored(in defaults: UserDefaults = AppGroup.defaults) -> [Connection]? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Connection].self, from: $0) }
     }
 
-    static func save(_ list: [Connection]) {
+    static func save(_ list: [Connection], in defaults: UserDefaults = AppGroup.defaults) {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["MATPAPER_RESET"] == "1" {
-            resetList = list
+        if memory != nil {
+            memory = list
             return
         }
         #endif
+        if let old = defaults.data(forKey: key), stored(in: defaults) == nil {
+            defaults.set((defaults.array(forKey: unreadableKey) as? [Data] ?? []) + [old], forKey: unreadableKey)
+        }
         if let data = try? JSONEncoder().encode(list) {
-            AppGroup.defaults.set(data, forKey: key)
+            defaults.set(data, forKey: key)
         }
     }
 
@@ -113,9 +116,13 @@ enum Connections {
 
     /// Removes a connection and its key.
     static func remove(_ id: String) {
-        save(all().filter { $0.id != id })
-        AppGroup.keychain.delete(tokenKey(id))
-        AppGroup.keychain.delete(passwordKey(id))
+        if let list = read() { save(list.filter { $0.id != id }) }
+        for account in [tokenKey(id), passwordKey(id)] {
+            #if DEBUG
+            testSecrets[account] = nil
+            #endif
+            AppGroup.keychain.delete(account)
+        }
         if currentID == id {
             currentID = nil
         }
@@ -127,59 +134,55 @@ enum Connections {
         set { AppGroup.defaults.set(newValue, forKey: currentKey) }
     }
 
-    // MARK: - the key of the device
+    // MARK: - the key of the device, the password of a NAS
 
     private static func tokenKey(_ id: String) -> String { "token.\(id)" }
-
-    static func setToken(_ token: String, for id: String) {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["MATPAPER_RESET"] == "1" {
-            testSecrets[tokenKey(id)] = token
-            return
-        }
-        #endif
-        AppGroup.keychain.write(token, account: tokenKey(id))
-    }
-
-    static func token(for id: String) -> String? {
-        #if DEBUG
-        if let test = testSecrets[tokenKey(id)] { return test }
-        #endif
-        return AppGroup.keychain.read(tokenKey(id))
-    }
-
     private static func passwordKey(_ id: String) -> String { "password.\(id)" }
 
-    static func setPassword(_ password: String, for id: String) {
+    static func setToken(_ token: String, for id: String) { keep(token, as: tokenKey(id)) }
+    static func setPassword(_ password: String, for id: String) { keep(password, as: passwordKey(id)) }
+
+    private static func keep(_ secret: String, as account: String) {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["MATPAPER_RESET"] == "1" {
-            testSecrets[passwordKey(id)] = password
+        if memory != nil {
+            testSecrets[account] = secret
             return
         }
         #endif
-        AppGroup.keychain.write(password, account: passwordKey(id))
+        AppGroup.keychain.write(secret, account: account)
     }
 
-    static func password(for id: String) -> String? {
+    private static func kept(_ account: String) -> KeychainStore.Kept {
         #if DEBUG
-        if let test = testSecrets[passwordKey(id)] { return test }
+        if isKeychainLocked { return .unreadable }
+        if let test = testSecrets[account] { return .value(test) }
         #endif
-        return AppGroup.keychain.read(passwordKey(id))
+        return AppGroup.keychain.kept(account)
     }
 
-    /// The library on a NAS of a connection with its password.
+    /// The key or the password of a connection cannot be read yet (`read`): it has no account then, but it is not signed out either. Whoever needs it waits.
+    static func isLocked(_ connection: Connection) -> Bool {
+        kept(connection.isNAS ? passwordKey(connection.id) : tokenKey(connection.id)) == .unreadable
+    }
+
+    /// The library on a NAS of a connection with its password (empty: none is kept; nil: it cannot be read yet).
     static func nas(_ connection: Connection) -> NASAccount? {
         guard connection.isNAS, let host = connection.host, !host.isEmpty, let share = connection.share, !share.isEmpty else {
             return nil
         }
 
-        return NASAccount(connectionID: connection.id, host: host, share: share, folder: connection.folder ?? "", user: connection.user ?? "",
-                          password: password(for: connection.id) ?? "")
+        let password: String
+        switch kept(passwordKey(connection.id)) {
+        case .value(let text): password = text
+        case .nothing: password = ""
+        case .unreadable: return nil
+        }
+        return NASAccount(connectionID: connection.id, host: host, share: share, folder: connection.folder ?? "", user: connection.user ?? "", password: password)
     }
 
-    /// The MatPaper of a connection with its key (nil: the key is gone – signed out).
+    /// The MatPaper of a connection with its key (nil: the key is gone – signed out – or it cannot be read yet, `isLocked`).
     static func account(_ connection: Connection) -> PaperAccount? {
-        guard let server = connection.serverURL, let token = token(for: connection.id) else {
+        guard let server = connection.serverURL, case .value(let token) = kept(tokenKey(connection.id)) else {
             return nil
         }
 
@@ -191,6 +194,13 @@ enum Connections {
         server.host() ?? MatServer.display(server)
     }
 
+    /// The name of a connection whose own was taken away: the host of a server; of a NAS the name in the library, else its folder, else the share.
+    static func suggestedName(for connection: Connection, library: String? = nil) -> String {
+        if let server = connection.serverURL { return suggestedName(for: server) }
+        let folder = (connection.folder ?? "").split(separator: "/").last.map(String.init)
+        return [library, folder, connection.share, connection.host].compactMap { $0 }.first { !$0.isEmpty } ?? "MatPaper"
+    }
+
     // MARK: - tests
 
     #if DEBUG
@@ -198,22 +208,37 @@ enum Connections {
     static let testNASID = "test-nas"
 
     /// Secrets the tests hand over in the environment (never written into the keychain unless `MATPAPER_KEEP=1`).
-    private nonisolated(unsafe) static var testSecrets: [String: String] = [:]
-    /// What a first start of the tests adds (`MATPAPER_RESET=1`): kept only in memory.
-    private nonisolated(unsafe) static var resetList: [Connection] = []
+    private static let testSecrets = TestSecrets()
+    /// The connections of a test, which nobody writes down. Empty at a first start of the tours (`MATPAPER_RESET=1`) and in the app that runs the unit tests: they
+    /// neither use nor change what the simulator has.
+    static var memory: [Connection]? {
+        get { inMemory.withLock { $0 } }
+        set { inMemory.withLock { $0 = newValue } }
+    }
+    private static let inMemory = OSAllocatedUnfairLock<[Connection]?>(initialState: {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["MATPAPER_RESET"] == "1" || environment["XCTestConfigurationFilePath"] != nil ? [] : nil
+    }())
+    /// The iPhone as it is before it was unlocked for the first time.
+    nonisolated(unsafe) static var isListLocked = false
+    nonisolated(unsafe) static var isKeychainLocked = false
 
     /// Tests and screenshots start connected: `MATPAPER_SERVER` + `MATPAPER_TOKEN` (the key of a device sign-in of a TEST MatPaper with
     /// admin@example.com) = the connection `test-matpaper`. With `MATPAPER_KEEP=1` (`build.sh run`) it is saved, so the app stays connected when
     /// started from the home screen (and the share extension and the widgets see it).
-    private static func withTestConnection(_ stored: [Connection]) -> [Connection] {
+    private static func withTestConnection(_ stored: [Connection]?) -> [Connection]? {
         let environment = ProcessInfo.processInfo.environment
+        func isGiven(_ name: String) -> Bool { environment[name]?.isEmpty == false }
         var stored = stored
+        // a start that names its connections has no other ones of the tests: an earlier one may have left them in the list (`MATPAPER_KEEP`)
+        if environment["MATPAPER_KEEP"] != "1", isGiven("MATPAPER_SERVER") || isGiven("MATPAPER_NAS_HOST") {
+            stored?.removeAll { [testID, testNASID].contains($0.id) }
+        }
         // `MATPAPER_NAS_HOST` (with :port) + `_SHARE` + `_FOLDER` + `_USER` + `_PASSWORD` = a library on a test NAS (`test-nas`); `MATPAPER_NAS_SHOW=1` shows it
         if let host = environment["MATPAPER_NAS_HOST"], !host.isEmpty, let share = environment["MATPAPER_NAS_SHARE"], !share.isEmpty {
             let nas = Connection(id: testNASID, kind: .nas, name: environment["MATPAPER_NAS_NAME"] ?? "Familienablage", server: "", accountName: nil,
                                  host: host, share: share, folder: environment["MATPAPER_NAS_FOLDER"] ?? "", user: environment["MATPAPER_NAS_USER"] ?? "")
-            stored.removeAll { $0.id == testNASID }
-            stored.append(nas)
+            stored = (stored ?? []).filter { $0.id != testNASID } + [nas]
             testSecrets[passwordKey(testNASID)] = environment["MATPAPER_NAS_PASSWORD"] ?? ""
             if environment["MATPAPER_KEEP"] == "1" {
                 AppGroup.keychain.write(environment["MATPAPER_NAS_PASSWORD"] ?? "", account: passwordKey(testNASID))
@@ -226,7 +251,7 @@ enum Connections {
             return stored
         }
 
-        var list = stored
+        var list = stored ?? []
         let connection = Connection(id: testID, name: environment["MATPAPER_NAME"] ?? "MatPaper", server: server.absoluteString,
                                     accountName: environment["MATPAPER_ACCOUNT"] ?? "admin@example.com")
         list.removeAll { $0.id == testID }
@@ -254,7 +279,7 @@ struct PaperAccount: Equatable, Sendable {
     let server: URL
     let token: String
 
-    /// The name MatPaper knows the app by ("MatPaper (iOS)" on its confirm page and under Account → Connected apps).
+    /// The name MatPaper knows the app by ("MatPaper (iOS)" on its confirm page and under Account › Connected apps).
     static let client = "matpaper-ios"
 
     var api: PaperAPI { PaperAPI(client: MatClient(baseURL: Self.apiBase(server), token: token, session: PaperAPI.session)) }
@@ -274,25 +299,28 @@ struct NASAccount: Equatable, Sendable {
     let user: String
     let password: String
 
-    /// The host without a port, and the port (445 unless one is given: `nas:4450`).
-    var address: (host: String, port: Int) { Self.split(host) }
+    /// The host without a port, and the port (445 unless one is given: `nas:4450`). Nil: what stands behind the colon is no port.
+    var address: (host: String, port: Int)? { Self.split(host) }
 
-    static func split(_ text: String) -> (host: String, port: Int) {
+    static func split(_ text: String) -> (host: String, port: Int)? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
             .replacingOccurrences(of: "smb://", with: "")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
             let host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
             let rest = trimmed[trimmed.index(after: close)...]
-            return (host, rest.hasPrefix(":") ? Int(rest.dropFirst()) ?? 445 : 445)
+            return rest.hasPrefix(":") ? port(rest.dropFirst()).map { (host: host, port: $0) } : (host: host, port: 445)
         }
 
-        let parts = trimmed.split(separator: ":")
-        if parts.count == 2, let port = Int(parts[1]) {
-            return (String(parts[0]), port)
-        }
+        // an IPv6 address has more than one colon, and without its brackets no port
+        let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return (host: trimmed, port: 445) }
+        return port(parts[1]).map { (host: String(parts[0]), port: $0) }
+    }
 
-        return (trimmed, 445)
+    /// A slip of the finger makes a number that is no port ("99999"), and the SMB library ends the whole app with one.
+    private static func port(_ digits: Substring) -> Int? {
+        Int(digits).flatMap { (1...65_535).contains($0) ? $0 : nil }
     }
 
     /// A path of the library (`Eingang/Scan.pdf`) as a path of the share (`Dokumente/Familienablage/Eingang/Scan.pdf`).
@@ -300,3 +328,15 @@ struct NASAccount: Equatable, Sendable {
         [folder, libraryPath].map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }.filter { !$0.isEmpty }.joined(separator: "/")
     }
 }
+
+#if DEBUG
+/// The secrets the tests hand over. Every thread that asks for the connections writes them (the views and the uploads at once): a bare dictionary ended the app.
+final class TestSecrets: Sendable {
+    private let secrets = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
+    subscript(account: String) -> String? {
+        get { secrets.withLock { $0[account] } }
+        set { secrets.withLock { $0[account] = newValue } }
+    }
+}
+#endif

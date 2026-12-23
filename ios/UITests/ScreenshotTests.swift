@@ -2,7 +2,7 @@ import XCTest
 
 /// Walks through MatPaper against a TEST MatPaper (`MATPAPER_SERVER` + `MATPAPER_TOKEN`, the throwaway stack with invented letters; never a real one)
 /// and keeps a screenshot of every screen in `SCREENSHOT_DIR`. The tour in light WRITES: it scans a drawn letter (the simulated camera, `MATPAPER_FAKE_CAMERA`), confirms it
-/// in the inbox and moves it into MatPaper's bin at the end. `test1SignIn` allows a new device on the test MatPaper as the test account.
+/// in the inbox and moves it into MatPaper's trash at the end. `test1SignIn` allows a new device on the test MatPaper as the test account.
 final class ScreenshotTests: XCTestCase {
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
     private var server: String? { environment["MATPAPER_SERVER"].flatMap { $0.isEmpty ? nil : $0 } }
@@ -24,6 +24,8 @@ final class ScreenshotTests: XCTestCase {
         app.launchEnvironment["MATPAPER_APPEARANCE"] = appearance
         app.launchEnvironment["MATPAPER_FAKE_CAMERA"] = "1"
         app.launchEnvironment["MATPAPER_NO_BROWSER"] = "1"
+        // a scan an earlier run left behind would ask at the start whether to go on with it (ScanSafetyTests shows that)
+        app.launchEnvironment["MATPAPER_DRAFTS"] = "clear"
         if gallery {
             app.launchEnvironment["MATPAPER_WIDGET_GALLERY"] = "1"
         }
@@ -325,7 +327,12 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
             XCTAssertEqual(scans.count, before - 1, "gone from the inbox (the test MatPaper keeps it on its blocklist)")
         } else {
+            // the pages are nowhere else: Abbrechen asks before it throws them away
             app.buttons["Abbrechen"].firstMatch.tap()
+            let discard = app.buttons.matching(NSPredicate(format: "label CONTAINS 'verwerfen'")).firstMatch
+            XCTAssertTrue(discard.waitForExistence(timeout: 5))
+            discard.tap()
+            XCTAssertTrue(app.buttons["upload"].waitForNonExistence(timeout: 5), "the sheet closes")
         }
 
         // the settings: the app at the very top
@@ -476,7 +483,7 @@ final class ScreenshotTests: XCTestCase {
 
     // MARK: - a library on a NAS
 
-    /// ThixPaper's sample library on the test NAS (`MATPAPER_NAS_*`): the documents, the search in the recognised text, a saved search, a document,
+    /// MatPaper Desktop's sample library on the test NAS (`MATPAPER_NAS_*`): the documents, the search in the recognised text, a saved search, a document,
     /// QuickLook, the inbox; in light a scan goes into Eingang (it stays there: the library is a throwaway).
     func test5Library() throws {
         try libraryTour(appearance: "light", suffix: "", writes: true)
@@ -490,15 +497,17 @@ final class ScreenshotTests: XCTestCase {
         guard environment["MATPAPER_NAS_HOST"]?.isEmpty == false else { throw XCTSkip("no test NAS") }
         let app = launch(appearance: appearance, library: true)
         let first = app.buttons.matching(identifier: "document").firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 30), "the library is read")
+        let isRead = first.waitForExistence(timeout: 30)
+        if !isRead { shot(app, "60-library-failed" + suffix) }
+        XCTAssertTrue(isRead, "the library is read")
         sleep(3)
         shot(app, "60-library" + suffix)
 
-        // the search finds a word of the text ThixPaper recognised
+        // the search finds a word of the text MatPaper Desktop recognised (the texts come after the documents and their pictures)
         let search = app.searchFields.firstMatch
         search.tap()
         search.typeText("GOZ")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Zahnreinigung'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'document' AND label CONTAINS 'Zahnreinigung'")).firstMatch.waitForExistence(timeout: 30))
         sleep(1)
         shot(app, "61-library-search" + suffix)
         closeSearch(app)

@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import MatKit
 
-// ThixPaper's library format (ThixPaper docs/FORMAT.md): plain files in readable folders, MatPaper's metadata file `<file>.matpaper.json` beside each
+// MatPaper Desktop's library format (MatPaper Desktop docs/FORMAT.md): plain files in readable folders, MatPaper's metadata file `<file>.matpaper.json` beside each
 // document (its DocumentSidecar, version 1 – names, never ids), `.thixpaper/` with library.json, catalog.json, searches/, cache/<xx>/<sha256>.png and
-// .text.json. New documents wait in `Eingang/`. The phone reads all of it and puts scans into `Eingang/`; filing stays with ThixPaper (for now).
+// .text.json. New documents wait in `Eingang/`. The phone reads all of it and puts scans into `Eingang/`; filing stays with MatPaper Desktop (for now).
 
 enum LibraryLayout {
     static let dataFolder = ".thixpaper"
@@ -20,7 +20,7 @@ enum LibraryLayout {
     static let blocklist = ".thixpaper/blocklist.json"
     static let journal = ".thixpaper/journal"
 
-    /// The folder of one delete in the trash (ThixPaper's `TrashStampFormat`, the local time).
+    /// The folder of one delete in the trash (MatPaper Desktop's `TrashStampFormat`, the local time).
     static func trashStamp(_ date: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -28,16 +28,16 @@ enum LibraryLayout {
         return formatter.string(from: date)
     }
 
-    /// `.thixpaper/cache/6d/6d20….png` – ThixPaper's thumbnail of a content, shared by every computer.
+    /// `.thixpaper/cache/6d/6d20….png` – MatPaper Desktop's thumbnail of a content, shared by every computer.
     static func thumbnail(_ hash: String) -> String { "\(dataFolder)/cache/\(hash.prefix(2))/\(hash).png" }
     static func text(_ hash: String) -> String { "\(dataFolder)/cache/\(hash.prefix(2))/\(hash).text.json" }
 
     static func isInInbox(_ path: String) -> Bool { path.lowercased().hasPrefix(inboxFolder.lowercased() + "/") }
 
-    /// The files a library takes as documents (ThixPaper's DocumentFormats).
+    /// The files a library takes as documents (MatPaper Desktop's DocumentFormats: no HEIC, `UploadFile` makes it a JPEG, and no archives).
     static let documentTypes: [String: String] = [
         "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "tif": "image/tiff", "tiff": "image/tiff",
-        "webp": "image/webp", "gif": "image/gif", "bmp": "image/bmp", "heic": "image/heic", "txt": "text/plain", "md": "text/markdown", "csv": "text/csv",
+        "webp": "image/webp", "gif": "image/gif", "bmp": "image/bmp", "txt": "text/plain", "md": "text/markdown", "csv": "text/csv",
         "xml": "application/xml", "eml": "message/rfc822",
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "doc": "application/msword",
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xls": "application/vnd.ms-excel",
@@ -60,9 +60,14 @@ enum LibraryLayout {
         name.hasPrefix(".") || name.hasPrefix("~$") || name.lowercased() == "thumbs.db" || name.hasSuffix(".part") || name.contains(".tmp-")
     }
 
-    /// Folders the walk skips: ThixPaper's own, hidden ones, what a NAS keeps (Synology `@eaDir`, `#recycle`).
+    /// Files a system leaves in a folder by itself: they keep no folder (MatPaper Desktop's `IsSystemLeftover`; the folders it names stay here, their content is unknown).
+    static func isSystemFile(_ name: String) -> Bool {
+        name.hasPrefix("._") || name.hasPrefix("~$") || [".ds_store", "thumbs.db", "desktop.ini"].contains(name.lowercased())
+    }
+
+    /// Folders the walk skips: MatPaper Desktop's own, hidden ones, what a NAS keeps (Synology `@eaDir`, `#recycle`) or the disk behind the share.
     static func skipsFolder(_ name: String) -> Bool {
-        name.hasPrefix(".") || name.hasPrefix("@") || name.hasPrefix("#") || name == "$RECYCLE.BIN"
+        name.hasPrefix(".") || name.hasPrefix("@") || name.hasPrefix("#") || ["$RECYCLE.BIN", "System Volume Information", "lost+found"].contains(name)
     }
 }
 
@@ -89,6 +94,9 @@ struct LibraryMeta: Codable, Hashable, Sendable {
     var grossAmount: Decimal?
     var currency: String?
     var dueDate: String?
+
+    /// An older version of this app read the number without the letters of its range: that file is read once more.
+    var isComplete: Bool { archiveSerialNumber == nil || archiveNumberPrefix != nil }
 
     /// Nil when the text is no sidecar (no object, broken JSON).
     static func parse(_ data: Data) -> LibraryMeta? {
@@ -135,12 +143,13 @@ struct LibraryMeta: Codable, Hashable, Sendable {
         return meta
     }
 
-    /// The sidecar of a scan the phone puts into `Eingang/`: version 1, a new token, the title (when given), not reviewed – no date, correspondent or
-    /// type, so ThixPaper still makes its suggestions from the text (it fills only an untouched inbox document).
-    static func inboxSidecar(title: String?, originalFileName: String, contentHash: String, generator: String, now: Date = Date()) -> Data {
+    /// The sidecar of a scan the phone puts into `Eingang/`: version 1, a token of its own, the title (when given), not reviewed – no date, correspondent or
+    /// type, so MatPaper Desktop still makes its suggestions from the text (it fills only an untouched inbox document).
+    static func inboxSidecar(title: String?, originalFileName: String, contentHash: String, token: String = UUID().uuidString.lowercased(),
+                             generator: String, now: Date = Date()) -> Data {
         var object: [String: JSONValue] = [
             "version": .int(1),
-            "token": .string(UUID().uuidString.lowercased()),
+            "token": .string(token),
             "tags": .array([]),
             "reviewed": .bool(false),
             "originalFileName": .string(originalFileName),
@@ -170,10 +179,13 @@ struct LibraryManifest: Codable, Sendable {
     var name: String?
     var formatVersion: Int?
     var createdBy: String?
+
+    /// Made by a later version: such a library is opened read-only (FORMAT.md).
+    var isNewerFormat: Bool { (formatVersion ?? 1) > LibraryLayout.formatVersion }
 }
 
 /// `.thixpaper/catalog.json`: the names with their colours (a name only a document uses is listed all the same).
-struct LibraryCatalog: Codable, Sendable {
+struct LibraryCatalog: Codable, Equatable, Sendable {
     struct Entry: Codable, Hashable, Sendable {
         var name: String
         var color: String?
@@ -190,7 +202,7 @@ struct LibraryNumberRanges: Codable, Sendable {
     var ranges: [NumberRange]
 }
 
-/// A saved search of the library (`.thixpaper/searches/<id>.json`): its name and filter, as ThixPaper writes them.
+/// A saved search of the library (`.thixpaper/searches/<id>.json`): its name, the part of the library it looks at and its filter, as MatPaper Desktop writes them.
 struct LibrarySearch: Codable, Hashable, Identifiable, Sendable {
     struct Filter: Codable, Hashable, Sendable {
         var text: String?
@@ -206,7 +218,13 @@ struct LibrarySearch: Codable, Hashable, Identifiable, Sendable {
 
     var id: String
     var name: String
+    /// `all`, or a `DocumentFilter.Part`; nil: one kept by an older version of this app, the next refresh reads it.
+    var scope: String?
     var filter: Filter?
+
+    var part: DocumentFilter.Part? { scope.flatMap(DocumentFilter.Part.init) }
+    /// Whether this app knows the part it looks at (not `ignored`: only a MatPaper has that). Another one it does not offer: it would show the wrong documents.
+    var isKnown: Bool { scope == nil || scope == "all" || part != nil }
 }
 
 /// One document of the library: where it lies, how big and how old the file is, and its metadata (nil without a sidecar).
@@ -219,8 +237,16 @@ struct LibraryFile: Codable, Hashable, Sendable {
 
     var name: String { (path as NSString).lastPathComponent }
     var folder: String { (path as NSString).deletingLastPathComponent }
-    /// In the inbox: in `Eingang/`, or its metadata says it was not taken over yet.
-    var isPending: Bool { LibraryLayout.isInInbox(path) || meta?.reviewed == false }
+    /// In the inbox: in `Eingang/`, or nobody took it over yet – its metadata says so, or it has none (a file somebody copied into the library).
+    var isPending: Bool { LibraryLayout.isInInbox(path) || meta?.reviewed != true }
+
+    /// Whether a file is still the one that was read: the NAS says a fraction of a second. A state an older version of this app kept has only whole seconds, which
+    /// stand for any time around them – or it would read a whole library again.
+    static func isSame(_ kept: Date?, _ now: Date) -> Bool {
+        guard let kept else { return false }
+        let seconds = kept.timeIntervalSinceReferenceDate
+        return kept == now || seconds == seconds.rounded() && abs(now.timeIntervalSince(kept)) < 1
+    }
 }
 
 /// Stable numbers for what a library names by path or name: the views take the documents and names of a library as MatPaper's.
@@ -264,7 +290,7 @@ extension LibraryFile {
 }
 
 enum ContentHash {
-    /// SHA-256 of a file in lowercase hex (MatPaper's duplicate check, ThixPaper's cache key), read in pieces.
+    /// SHA-256 of a file in lowercase hex (MatPaper's duplicate check, MatPaper Desktop's cache key), read in pieces.
     static func of(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -276,7 +302,7 @@ enum ContentHash {
     }
 }
 
-/// An entry of `.thixpaper/blocklist.json` (ThixPaper's `BlockedEntry`, camelCase): the content an import or the inbox leaves out from now on.
+/// An entry of `.thixpaper/blocklist.json` (MatPaper Desktop's `BlockedEntry`, camelCase): the content an import or the inbox leaves out from now on.
 struct LibraryBlock: Sendable {
     var contentHash: String
     var name: String
@@ -297,7 +323,7 @@ struct LibraryBlock: Sendable {
     }
 }
 
-/// A line of a device's journal (ThixPaper's `JournalEntry`: `t` the time, `c` the change, `p` the path, `f` from, `d` the device's name).
+/// A line of a device's journal (MatPaper Desktop's `JournalEntry`: `t` the time, `c` the change, `p` the path, `f` from, `d` the device's name).
 struct LibraryJournalLine: Sendable {
     enum Change: String, Sendable {
         case document = "Document", added = "Added", moved = "Moved", trashed = "Trashed", restored = "Restored"

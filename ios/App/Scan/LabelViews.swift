@@ -116,7 +116,7 @@ struct LabelResultCard: View {
         case .failed(_, let message):
             Label(message, systemImage: "exclamationmark.triangle")
                 .font(.subheadline)
-                .foregroundStyle(.red)
+                .foregroundStyle(MatTheme.errorText)
         }
     }
 

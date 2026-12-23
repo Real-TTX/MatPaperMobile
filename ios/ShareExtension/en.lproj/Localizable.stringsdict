@@ -34,7 +34,7 @@
 			<string>%lld were in MatPaper already</string>
 		</dict>
 	</dict>
-	<key>%lld wait in the queue: the app sends them once MatPaper is reachable.</key>
+	<key>%lld waiting – the app uploads them as soon as there is a connection.</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
 		<string>%#@count@</string>
@@ -45,12 +45,22 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>lld</string>
 			<key>one</key>
-			<string>%lld waits in the queue: the app sends it once MatPaper is reachable.</string>
+			<string>%lld waiting – the app uploads it as soon as there is a connection.</string>
 			<key>other</key>
-			<string>%lld wait in the queue: the app sends them once MatPaper is reachable.</string>
+			<string>%lld waiting – the app uploads them as soon as there is a connection.</string>
 		</dict>
 	</dict>
 	<!-- device: begin -->
+	<key>Found again: this file was still on this iPhone. Send it or delete it.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Found again: this file was still on this iPhone. Send it or delete it.</string>
+			<key>ipad</key>
+			<string>Found again: this file was still on this iPad. Send it or delete it.</string>
+		</dict>
+	</dict>
 	<key>The NAS cannot be reached. Is the iPhone in the same network?</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -59,6 +69,36 @@
 			<string>The NAS cannot be reached. Is the iPhone in the same network?</string>
 			<key>ipad</key>
 			<string>The NAS cannot be reached. Is the iPad in the same network?</string>
+		</dict>
+	</dict>
+	<key>The file could not be saved on this iPhone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>The file could not be saved on this iPhone.</string>
+			<key>ipad</key>
+			<string>The file could not be saved on this iPad.</string>
+		</dict>
+	</dict>
+	<key>The server no longer accepts this iPhone. Connect it again.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>The server no longer accepts this iPhone. Connect it again.</string>
+			<key>ipad</key>
+			<string>The server no longer accepts this iPad. Connect it again.</string>
+		</dict>
+	</dict>
+	<key>There is not enough space left on this iPhone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>There is not enough space left on this iPhone.</string>
+			<key>ipad</key>
+			<string>There is not enough space left on this iPad.</string>
 		</dict>
 	</dict>
 	<!-- device: end -->

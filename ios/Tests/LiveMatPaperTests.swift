@@ -4,7 +4,7 @@ import XCTest
 
 /// The app's calls against a real TEST MatPaper (`MATPAPER_SERVER` + `MATPAPER_TOKEN`, the key of a device sign-in of admin@example.com –
 /// `node scripts/matpaper-test-token.mjs`; build.sh hands both to the tests). Skipped without them. It uploads a drawn letter, files it, ignores
-/// another and moves both into MatPaper's bin at the end – never a real document.
+/// another and moves both into MatPaper's trash at the end – never a real document.
 @MainActor
 final class LiveMatPaperTests: XCTestCase {
     private var store: PaperStore!
@@ -41,7 +41,7 @@ final class LiveMatPaperTests: XCTestCase {
         await query.reload()
         let strom = try XCTUnwrap(query.items.first)
         XCTAssertTrue(strom.title.contains("Strom"))
-        let image = await Thumbnails.image(strom, store: store)
+        let image = await store.thumbnail(of: strom)
         XCTAssertNotNil(image, "MatPaper draws the first page")
         let file = try await FileCache.file(of: strom, store: store)
         XCTAssertEqual(String(decoding: try Data(contentsOf: file).prefix(5), as: UTF8.self), "%PDF-")
@@ -58,7 +58,7 @@ final class LiveMatPaperTests: XCTestCase {
         // the scan as the app makes it: drawn pages → PDF → the body of the queue → POST /documents
         let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("\(marker).pdf")
         #if DEBUG
-        try ScanPDF.make(FakeScan.pages().images, to: pdf)
+        try ScanPDF.make(FakeScan.images, to: pdf)
         #endif
         let item = try Outbox.add(file: pdf, fileName: "\(marker).pdf", connectionID: store.connection.id, title: marker, move: true)
         defer { Outbox.remove(item.id) }
@@ -88,7 +88,7 @@ final class LiveMatPaperTests: XCTestCase {
         draft.hasDate = true
         draft.date = try XCTUnwrap(PaperDate.day("2026-12-01"))
         let location = store.storageLocations.first { $0.isDefault == true }?.id
-        document = try await store.confirm(document, draft.change(against: document), location: location)
+        document = try await store.confirm(document, draft.changes, location: location)
         XCTAssertEqual(document.review, "reviewed")
         XCTAssertEqual(document.correspondent?.name, "Gartenbau Grünfink")
         XCTAssertEqual(document.tagList.map(\.name), ["Garten"])
@@ -103,7 +103,18 @@ final class LiveMatPaperTests: XCTestCase {
         document = try await store.change(document, change)
         XCTAssertEqual(document.title, marker + " (geändert)")
 
-        // into MatPaper's bin; back and away again
+        // the tag taken off and put on again, by its number
+        let tags = document.tagList
+        draft = FilingDraft(document)
+        draft.tags = []
+        document = try await store.change(document, draft.changes)
+        XCTAssertEqual(document.tagList, [])
+        draft = FilingDraft(document)
+        draft.tags = tags.map(NameChoice.existing)
+        document = try await store.change(document, draft.changes)
+        XCTAssertEqual(document.tagList.map(\.name), ["Garten"])
+
+        // into MatPaper's trash; back and away again
         try await store.delete(document, block: false)
         let restored = try await store.restore(document)
         XCTAssertNotEqual(restored.deleted, true)
@@ -117,7 +128,7 @@ final class LiveMatPaperTests: XCTestCase {
         let marker = "Test-Ignorieren \(Int(Date().timeIntervalSince1970))"
         let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("ignore.pdf")
         #if DEBUG
-        try ScanPDF.make([FakeScan.pages().images[1]], to: pdf)
+        try ScanPDF.make([FakeScan.images[1]], to: pdf)
         #endif
         let item = try Outbox.add(file: pdf, fileName: "\(marker).pdf", connectionID: store.connection.id, title: marker, move: true)
         defer { Outbox.remove(item.id) }
@@ -145,7 +156,7 @@ final class LiveMatPaperTests: XCTestCase {
     }
 }
 
-/// "Delete and block" from the inbox against the test MatPaper: the document into the bin, its content on MatPaper's blocklist (lifted again after).
+/// "Delete and block" from the inbox against the test MatPaper: the document into the trash, its content on MatPaper's blocklist (lifted again after).
 @MainActor
 final class LiveBlockTests: XCTestCase {
     func testDeleteAndBlockPutsTheContentOnTheBlocklist() async throws {
@@ -167,7 +178,7 @@ final class LiveBlockTests: XCTestCase {
 
         let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("block.pdf")
         #if DEBUG
-        try ScanPDF.make(FakeScan.pages().images, to: pdf)
+        try ScanPDF.make(FakeScan.images, to: pdf)
         #endif
         let item = try Outbox.add(file: pdf, fileName: "Block-Test \(Int(Date().timeIntervalSince1970)).pdf", connectionID: "live-block", title: "Werbung", move: true)
         defer { Outbox.remove(item.id) }

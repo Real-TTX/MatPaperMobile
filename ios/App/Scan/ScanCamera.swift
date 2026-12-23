@@ -41,17 +41,40 @@ final class ScanCamera: NSObject {
     /// The size of the upright frames, to lay the outline over the picture.
     private(set) var frameSize = CGSize(width: 3, height: 4)
     private(set) var holdProgress: Double = 0
-    private(set) var pages: [ScanPage] = []
+    /// Where the pages go: each is on the disk before it counts.
+    let draft: ScanDraft
+    var pages: [ScanPage] { draft.pages }
     private(set) var busy = false
+    /// Why the last page was not taken: for a moment, or until the next one.
+    private(set) var problem: String? {
+        didSet {
+            fading?.cancel()
+            guard problem != nil else { return }
+            fading = Task { [weak self, problemStays] in
+                guard (try? await Task.sleep(for: problemStays)) != nil else { return }
+                self?.problem = nil
+            }
+        }
+    }
+    /// iOS has taken the camera away (another app beside this one, a call, the heat): why, until it gives it back.
+    private(set) var interruption: String?
     /// Counts the pages taken (the flash of the view).
     private(set) var shots = 0
     var automatic = true
+    /// While the view asks something no page is taken by itself.
+    var isPaused = false
     private(set) var torch = false
+    /// Many an iPad has no light: there is no button for it then.
+    private(set) var hasTorch = false
     /// The filter new pages get.
     var filter = PageFilter.document
     /// How far the picture of the back camera is turned to stand upright on the screen: 90 on a phone held upright, 0 or 180 on an iPad held across
     /// (`AVCaptureDevice.RotationCoordinator` follows the device; the preview, the photo and the analysis use it alike).
     private(set) var rotationAngle: CGFloat = 90
+
+    @ObservationIgnored private let problemStays: Duration
+    @ObservationIgnored private var fading: Task<Void, Never>?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     @ObservationIgnored let session = AVCaptureSession()
     @ObservationIgnored private let photoOutput = AVCapturePhotoOutput()
@@ -76,12 +99,17 @@ final class ScanCamera: NSObject {
     @ObservationIgnored private var fakeSheet = 0
     /// After a page the desk is empty a moment (a hand takes the sheet away), then the next sheet lies there.
     @ObservationIgnored private var fakeGapUntil = Date.distantPast
-    static var isFake: Bool { ProcessInfo.processInfo.environment["MATPAPER_FAKE_CAMERA"] == "1" }
+    private static var fake: String? { ProcessInfo.processInfo.environment["MATPAPER_FAKE_CAMERA"] }
+    /// `denied`: nobody allowed the camera; `interrupted`: another app stands beside this one.
+    static var isFake: Bool { ["1", "slow", "denied", "interrupted"].contains(fake) }
+    /// `slow`: a page takes five seconds, time enough for a test to do something meanwhile.
+    private static var isSlow: Bool { fake == "slow" }
     #endif
 
-    init(pages: [ScanPage] = [], mode: Mode = .document) {
-        self.pages = pages
+    init(draft: ScanDraft, mode: Mode = .document, problemStays: Duration = .seconds(5)) {
+        self.draft = draft
         self.mode = mode
+        self.problemStays = problemStays
         labelMode = mode == .label
         super.init()
     }
@@ -91,7 +119,12 @@ final class ScanCamera: NSObject {
     func start() async {
         #if DEBUG
         if Self.isFake {
+            if Self.fake == "denied" {
+                state = .denied
+                return
+            }
             startFake()
+            if Self.fake == "interrupted" { interruption = Self.text(of: .videoDeviceNotAvailableWithMultipleForegroundApps) }
             return
         }
         #endif
@@ -114,12 +147,15 @@ final class ScanCamera: NSObject {
             return
         }
         self.device = device
+        hasTorch = device.hasTorch
         let session = session, photoOutput = photoOutput, videoOutput = videoOutput
         videoOutput.setSampleBufferDelegate(self, queue: frameQueue)
         let configured: Bool = await withCheckedContinuation { continuation in
             sessionQueue.async {
                 session.beginConfiguration()
                 session.sessionPreset = .photo
+                // an iPad with another app beside this one: the camera goes on where iPadOS allows it
+                if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }
                 defer { session.commitConfiguration() }
                 guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input), session.canAddOutput(photoOutput),
                       session.canAddOutput(videoOutput) else {
@@ -148,8 +184,31 @@ final class ScanCamera: NSObject {
             return
         }
         followRotation(of: device)
+        followInterruptions()
         sessionQueue.async { session.startRunning() }
         state = .running
+    }
+
+    /// Says when iOS takes the camera away, and that it is back: without a word the picture stands still.
+    private func followInterruptions() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init(rawValue:))
+            MainActor.assumeIsolated { self?.interruption = Self.text(of: reason) }
+        })
+        observers.append(center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.interruption = nil }
+        })
+    }
+
+    nonisolated static func text(of reason: AVCaptureSession.InterruptionReason?) -> String {
+        switch reason {
+        case .videoDeviceNotAvailableWithMultipleForegroundApps:
+            String(localized: "The camera does not work beside another app. Open MatPaper in full screen.")
+        case .videoDeviceInUseByAnotherClient: String(localized: "Another app is using the camera.")
+        case .videoDeviceNotAvailableDueToSystemPressure: String(localized: "The device is too warm for the camera. Wait a moment.")
+        default: String(localized: "The camera is paused.")
+        }
     }
 
     /// The picture stays upright whichever way the iPhone or iPad is held.
@@ -191,6 +250,8 @@ final class ScanCamera: NSObject {
         fakeTimer?.invalidate()
         fakeTimer = nil
         #endif
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         let session = session
         sessionQueue.async { if session.isRunning { session.stopRunning() } }
         setTorch(false)
@@ -224,8 +285,8 @@ final class ScanCamera: NSObject {
 
         let now = Date()
         let take = autoCapture.observe(found, print: print, at: now)
-        holdProgress = automatic ? autoCapture.progress(at: now) : 0
-        if take && automatic && !busy {
+        holdProgress = automatic && !isPaused ? autoCapture.progress(at: now) : 0
+        if take && automatic && !isPaused && !busy {
             capture()
         }
     }
@@ -240,18 +301,18 @@ final class ScanCamera: NSObject {
 
     /// Takes the page now (the button, or the hold).
     func capture() {
-        guard !busy, mode == .document else { return }
+        guard !busy, mode == .document, interruption == nil else { return }
         busy = true
+        problem = nil
         autoCapture.took(quad, print: lastPrint)
         holdProgress = 0
         shots += 1
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #if DEBUG
         if Self.isFake, let frame = fakeFrame {
-            let live = quad
             Task {
-                let page = await Task.detached(priority: .userInitiated) { ScanPage.from(frame, quad: nil).fallback(live) }.value
-                add(page)
+                if Self.isSlow { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                await add(frame)
                 fakeSheet += 1
                 fakeGapUntil = Date().addingTimeInterval(0.7)
             }
@@ -263,19 +324,19 @@ final class ScanCamera: NSObject {
         photoOutput.capturePhoto(with: settings, delegate: self)
     }
 
-    private func add(_ page: ScanPage) {
-        pages.append(page.with(filter: filter))
-        busy = false
+    private func add(_ picture: UIImage) async {
+        do {
+            try await draft.add(picture, live: quad, filter: filter)
+            busy = false
+        } catch {
+            failCapture(OutboxError.from(error) == .full ? OutboxError.full.localizedDescription : String(localized: "The page could not be taken."))
+        }
     }
 
-    private func failCapture(_ message: String) {
+    /// No page of this one: said until the next, the camera goes on.
+    func failCapture(_ message: String) {
         busy = false
-        state = .failed(message)
-    }
-
-    func remove(at index: Int) {
-        guard pages.indices.contains(index) else { return }
-        pages.remove(at: index)
+        problem = message
     }
 
     // MARK: - the simulated camera
@@ -283,6 +344,7 @@ final class ScanCamera: NSObject {
     #if DEBUG
     private func startFake() {
         state = .running
+        hasTorch = UIDevice.current.userInterfaceIdiom == .phone
         tickFake()
         fakeTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickFake() }
@@ -314,14 +376,6 @@ final class ScanCamera: NSObject {
         }
     }
     #endif
-}
-
-extension ScanPage {
-    /// Nothing found in the photo: the outline the live picture had, else the whole picture.
-    func fallback(_ live: Quad?) -> ScanPage {
-        guard quad == .full, let live else { return self }
-        return with(quad: live)
-    }
 }
 
 extension ScanCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
@@ -356,14 +410,17 @@ extension ScanCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
 extension ScanCamera: AVCapturePhotoCaptureDelegate {
     nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         guard error == nil, let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else {
-            let message = error?.localizedDescription ?? String(localized: "The page could not be taken.")
-            Task { @MainActor in self.failCapture(message) }
+            Task { @MainActor in self.failCapture(String(localized: "The page could not be taken.")) }
             return
         }
+        Task { @MainActor in await self.add(image) }
+    }
+
+    /// The last word on a photo. When none came (the camera was taken away in between), nobody waits for it any longer: the pages taken so far need "Fertig".
+    nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        guard error != nil else { return }
         Task { @MainActor in
-            let live = self.quad
-            let page = await Task.detached(priority: .userInitiated) { ScanPage.from(image).fallback(live) }.value
-            self.add(page)
+            if self.busy { self.failCapture(String(localized: "The page could not be taken.")) }
         }
     }
 }
@@ -373,7 +430,7 @@ extension ScanCamera: AVCapturePhotoCaptureDelegate {
 enum FakeCamera {
     /// The desk with sheet `sheet` (nil: the empty desk).
     static func frame(sheet: Int?) -> UIImage {
-        let pages = FakeScan.pages().images
+        let pages = FakeScan.images
         let size = CGSize(width: 1080, height: 1440)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

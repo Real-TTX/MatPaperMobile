@@ -17,6 +17,8 @@ struct DocumentsView: View {
     /// The label scanner (the barcode of the bar): the label of a paper original opens its document, as the barcode of MatPaper's header.
     @State private var scanningLabel = false
     @State private var opening: Int64?
+    /// The draft of pages taken there.
+    @State private var scanned: String?
     @State private var path = NavigationPath()
 
     init(store: PaperStore, selection: Binding<Int64?>? = nil) {
@@ -27,7 +29,7 @@ struct DocumentsView: View {
 
     var body: some View {
         if let selection {
-            decorated(List(selection: selection) { rows(selectable: true) })
+            decorated(List(selection: selection) { rows(selectable: true) }.chosenRowFill())
         } else {
             NavigationStack(path: $path) {
                 decorated(List { rows(selectable: false) })
@@ -37,14 +39,17 @@ struct DocumentsView: View {
 
     @ViewBuilder
     private func rows(selectable: Bool) -> some View {
-                StatusBanner(store: store)
-                if query.filter.text.isEmpty && query.filter.isEmpty {
-                    BrowseBar(filter: $query.filter, names: store.nameLists)
+                Group {
+                    if !query.state.isProblem { StatusBanner(store: store) }
+                    if query.filter.text.isEmpty && query.filter.isEmpty {
+                        BrowseBar(filter: $query.filter, names: store.nameLists)
+                    }
+                    NameSuggestions(filter: $query.filter, names: store.nameLists)
+                    if !query.filter.isEmpty {
+                        ActiveFilters(filter: $query.filter)
+                    }
                 }
-                NameSuggestions(filter: $query.filter, names: store.nameLists)
-                if !query.filter.isEmpty {
-                    ActiveFilters(filter: $query.filter)
-                }
+                .tint(MatTheme.paperGreenText)
                 ForEach(query.items) { document in
                     Group {
                         if selectable {
@@ -70,9 +75,9 @@ struct DocumentsView: View {
                         Spacer()
                     }
                 }
-                if let error = query.error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
+                if let error = query.endError {
+                    LoadFailure(message: error) { await query.retry() }
+                        .tint(MatTheme.paperGreenText)
                 }
                 if !query.items.isEmpty {
                     Text(countText)
@@ -87,15 +92,16 @@ struct DocumentsView: View {
             content
             .listStyle(.plain)
             .overlay {
-                if query.items.isEmpty && !query.loading {
+                ListPlaceholder(state: query.state, retry: {
+                    await store.refresh()
+                    await query.reload()
+                }) {
                     if query.filter.text.isEmpty && query.filter.isEmpty {
                         ContentUnavailableView("No documents yet", systemImage: "doc.text",
                                                description: Text("Scan a letter or upload a file: it lands in the inbox first."))
                     } else {
                         ContentUnavailableView.search
                     }
-                } else if query.items.isEmpty && query.loading {
-                    ProgressView()
                 }
             }
             .navigationTitle(Text("Documents"))
@@ -152,8 +158,14 @@ struct DocumentsView: View {
                     self.opening = nil
                     follow(.document(opening))
                 }
+                if let scanned {
+                    self.scanned = nil
+                    model.route(.scanned(scanned))
+                }
             }) {
-                ScannerView(mode: .label, labels: labelSetup) { _ in
+                ScannerView(mode: .label, labels: labelSetup) { draft in
+                    // switched to documents: pages were taken, they go up on the page Scan
+                    scanned = draft.id
                     scanningLabel = false
                 } onCancel: {
                     scanningLabel = false
@@ -173,7 +185,7 @@ struct DocumentsView: View {
     }
 
     private var countText: String {
-        query.offline ? String(localized: "\(query.items.count) documents kept on this iPhone") : String(localized: "\(query.total) documents")
+        query.offline ? String(localized: "\(query.items.count) documents available offline") : String(localized: "\(query.total) documents")
     }
 
     private var sortMenu: some View {
@@ -235,22 +247,31 @@ struct DocumentLoader: View {
             if let document {
                 DocumentView(document: document, store: store)
             } else if let error {
-                ContentUnavailableView("Not available", systemImage: "doc.questionmark", description: Text(error))
+                FailedPage(symbol: "doc.questionmark", message: error) {
+                    // somebody tries again: the reason goes, it loads
+                    self.error = nil
+                    await load()
+                }
             } else {
                 ProgressView()
             }
         }
-        .task {
-            if let cached = store.cached(id) {
-                document = cached
-                return
-            }
-            do {
-                guard let api = store.api else { throw URLError(.userAuthenticationRequired) }
-                document = try await api.document(id)
-            } catch {
-                self.error = error.localizedDescription
-            }
+        .task { await load() }
+    }
+
+    private func load() async {
+        if let cached = store.cached(id) {
+            document = cached
+            return
+        }
+        do {
+            guard let api = store.api else { throw MatProblem.signedOut }
+            document = try await api.document(id)
+            error = nil
+        } catch {
+            store.noticeSignOut(error)
+            // nil: the page was left, the next visit asks again
+            self.error = ErrorText.of(error)
         }
     }
 }
@@ -262,6 +283,9 @@ struct ActiveFilters: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                if let part = filter.part {
+                    chip(part.title, symbol: part.symbol) { filter.part = nil }
+                }
                 ForEach(filter.correspondents) { correspondent in
                     chip(correspondent.name, symbol: "person") { filter.correspondents.removeAll { $0.id == correspondent.id } }
                 }
@@ -282,7 +306,7 @@ struct ActiveFilters: View {
                 }
             }
         }
-        .listRowSeparator(.hidden)
+        .chipRow()
     }
 
     private var dateText: String {
@@ -306,9 +330,29 @@ struct ActiveFilters: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(MatTheme.paperGreen.opacity(0.14), in: Capsule())
+            .chipTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Remove filter \(text)"))
+    }
+}
+
+private extension DocumentFilter.Part {
+    /// As MatPaper on the computer calls it.
+    var title: String {
+        switch self {
+        case .inbox: String(localized: "Inbox")
+        case .recent: String(localized: "Recently added")
+        case .withAmount: String(localized: "With an amount")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray"
+        case .recent: "clock"
+        case .withAmount: "banknote"
+        }
     }
 }
 
@@ -325,17 +369,18 @@ struct FilterSheet: View {
                 Section {
                     NavigationLink {
                         NamePicker(title: String(localized: "Correspondents"), entries: names.correspondents,
-                                   selection: chosen(\.correspondents), multiple: true)
+                                   selection: chosen(\.correspondents), multiple: true, isKnown: names.isKnown)
                     } label: {
                         LabeledContent("Correspondents", value: draft.correspondents.map(\.name).joined(separator: ", "))
                     }
                     NavigationLink {
-                        NamePicker(title: String(localized: "Document type"), entries: names.types, selection: single(\.type), multiple: false)
+                        NamePicker(title: String(localized: "Document type"), entries: names.types, selection: single(\.type), multiple: false,
+                                   isKnown: names.isKnown)
                     } label: {
                         LabeledContent("Document type", value: draft.type?.name ?? "")
                     }
                     NavigationLink {
-                        NamePicker(title: String(localized: "Tags"), entries: names.tags, selection: chosen(\.tags), multiple: true)
+                        NamePicker(title: String(localized: "Tags"), entries: names.tags, selection: chosen(\.tags), multiple: true, isKnown: names.isKnown)
                     } label: {
                         LabeledContent("Tags", value: draft.tags.map(\.name).joined(separator: ", "))
                     }
@@ -343,7 +388,8 @@ struct FilterSheet: View {
                         Toggle("Every tag must be there", isOn: $draft.allTags)
                     }
                     NavigationLink {
-                        NamePicker(title: String(localized: "Project"), entries: names.projects, selection: single(\.project), multiple: false)
+                        NamePicker(title: String(localized: "Project"), entries: names.projects, selection: single(\.project), multiple: false,
+                                   isKnown: names.isKnown)
                     } label: {
                         LabeledContent("Project", value: draft.project?.name ?? "")
                     }
@@ -444,6 +490,8 @@ struct NamePicker: View {
     @Binding var selection: [NameChoice]
     let multiple: Bool
     var allowNew = false
+    /// The names were read: only then there are none.
+    var isKnown = true
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
 
@@ -454,7 +502,7 @@ struct NamePicker: View {
                     selection = []
                     dismiss()
                 } label: {
-                    Label("None", systemImage: "xmark.circle")
+                    Label("No entry", systemImage: "xmark.circle")
                 }
             }
             if allowNew, let typed = newName {
@@ -472,7 +520,21 @@ struct NamePicker: View {
                 row(.existing(entry.named), count: entry.documentCount, color: entry.color)
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
+        .overlay {
+            // a name typed that can be made is a row already, and what is chosen stands there too
+            if filtered.isEmpty, selection.isEmpty, !(allowNew && newName != nil) {
+                if !isKnown {
+                    ContentUnavailableView("Not available", systemImage: "wifi.exclamationmark")
+                } else if search.trimmingCharacters(in: .whitespaces).isEmpty {
+                    ContentUnavailableView("Nothing here yet", systemImage: "list.bullet",
+                                           description: allowNew ? Text("Type a name in the search to create it.") : nil)
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+        }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search"))
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
@@ -536,12 +598,13 @@ struct NamePicker: View {
     }
 }
 
-/// The MatPaper shown, switched at the top left (only with two or more).
+/// The connection shown, switched at the top left (only with two or more). On the iPad the sidebar has it, and the pages beside it need the room for their titles.
 struct ConnectionSwitcher: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.isBesideSidebar) private var isBesideSidebar
 
     var body: some View {
-        if model.connections.count > 1 {
+        if model.connections.count > 1, !isBesideSidebar {
             Menu {
                 ForEach(model.connections) { connection in
                     Button {

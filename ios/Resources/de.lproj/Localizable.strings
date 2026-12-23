@@ -7,7 +7,7 @@
 "Settings" = "Einstellungen";
 "Offline" = "Offline";
 "Offline – as of %@" = "Offline – Stand %@";
-"Signed out of this MatPaper – sign in again in the settings." = "Von diesem MatPaper abgemeldet – melde dich in den Einstellungen neu an.";
+"Signed out." = "Abgemeldet.";
 "Reading the text …" = "Text wird gelesen …";
 "In the inbox" = "Im Eingang";
 "No documents yet" = "Noch keine Dokumente";
@@ -41,9 +41,11 @@
 "With a date" = "Mit Datum";
 "The date of the document, else the day it was added." = "Das Datum des Dokuments, sonst der Tag, an dem es hinzugefügt wurde.";
 "Reset filters" = "Filter zurücksetzen";
+"Recently added" = "Zuletzt hinzugefügt";
+"With an amount" = "Mit Betrag";
 "Cancel" = "Abbrechen";
-"Show" = "Anzeigen";
-"None" = "Keins";
+"Show" = "Zeigen";
+"No entry" = "Ohne Angabe";
 "Create “%@”" = "„%@“ anlegen";
 "new" = "neu";
 "Search" = "Suchen";
@@ -59,8 +61,9 @@
 "Due" = "Fällig";
 "From the e-invoice data" = "Aus den Daten der E-Rechnung";
 "Will be filed in" = "Wird abgelegt in";
+"Lies in" = "Liegt in";
 "Storage location" = "Speicherort";
-"Owner" = "Besitzer";
+"Owner" = "Eigentümer";
 "Common area" = "Gemeinsamer Bereich";
 "Everybody sees it" = "Für alle sichtbar";
 "Added" = "Hinzugefügt";
@@ -68,6 +71,9 @@
 "Size" = "Größe";
 "Recognised text" = "Erkannter Text";
 "No text was recognised." = "Es wurde kein Text erkannt.";
+"The text could not be read." = "Der Text konnte nicht gelesen werden.";
+"MatPaper has not read this file yet." = "MatPaper hat diese Datei noch nicht gelesen.";
+"Analyse now" = "Jetzt analysieren";
 "Details" = "Details";
 "Edit" = "Bearbeiten";
 "More" = "Mehr";
@@ -77,15 +83,13 @@
 "Analyse again?" = "Neu analysieren?";
 "Fill the empty fields" = "Leere Felder füllen";
 "Read everything anew" = "Alles neu lesen";
-"MatPaper reads the type, correspondent, date and invoice number again from the text or the e-invoice data." = "MatPaper liest Typ, Korrespondent, Datum und Rechnungsnummer noch einmal aus dem Text oder den Daten der E-Rechnung.";
+"MatPaper reads the type, correspondent, date, invoice number and amounts again. “Read everything anew” also replaces what you entered yourself." = "MatPaper liest Typ, Korrespondent, Datum, Rechnungsnummer und Beträge noch einmal. „Alles neu lesen“ ersetzt auch, was du selbst eingetragen hast.";
 "Delete" = "Löschen";
 "Delete “%@”?" = "„%@“ löschen?";
-"Move to the bin" = "In den Papierkorb";
 "Delete and block" = "Löschen und sperren";
-"It goes into MatPaper's bin." = "Es kommt in den Papierkorb von MatPaper.";
-"It goes into MatPaper's bin. “Delete and block” also keeps an import from bringing the same file in again." = "Es kommt in den Papierkorb von MatPaper. „Löschen und sperren“ verhindert außerdem, dass ein Import dieselbe Datei wieder hereinholt.";
-"This document was not opened on this iPhone before: it needs MatPaper." = "Dieses Dokument wurde auf diesem iPhone noch nicht geöffnet: Dafür braucht es MatPaper.";
-"Sign in to this MatPaper again." = "Melde dich bei diesem MatPaper neu an.";
+"It goes into MatPaper's trash." = "Es kommt in den Papierkorb von MatPaper.";
+"It goes into MatPaper's trash. “Delete and block” also keeps an import from bringing the same file in again." = "Es kommt in den Papierkorb von MatPaper. „Löschen und sperren“ verhindert außerdem, dass ein Import dieselbe Datei wieder hereinholt.";
+"Offline you can only open documents you have opened on this iPhone before." = "Ohne Verbindung öffnen sich nur Dokumente, die du auf diesem iPhone schon einmal geöffnet hast.";
 
 /* the inbox */
 "Ignored – the next search of a storage location does not offer it again." = "Ignoriert – die nächste Suche eines Speicherorts bietet es nicht wieder an.";
@@ -94,6 +98,7 @@
 "Check and confirm" = "Prüfen und übernehmen";
 "Ignore" = "Ignorieren";
 "Confirming files it into its storage location; MatPaper names and sorts the file by the fields." = "Übernehmen legt es in seinem Speicherort ab; MatPaper benennt und sortiert die Datei nach den Feldern.";
+"The file stays where it is." = "Die Datei bleibt, wo sie liegt.";
 "Waiting (%lld)" = "Wartet (%lld)";
 "Ignored (%lld)" = "Ignoriert (%lld)";
 "Confirm" = "Übernehmen";
@@ -102,49 +107,48 @@
 "Scanned letters and uploaded files wait here until you confirm them." = "Gescannte Briefe und hochgeladene Dateien warten hier, bis du sie übernimmst.";
 
 /* the filing */
-"Save" = "Sichern";
+"Save" = "Speichern";
 "Next free" = "Nächste freie";
 "The number on the label of the paper original." = "Die Nummer auf dem Etikett des Papieroriginals.";
 "Where MatPaper files it, named by the template of the location." = "Wo MatPaper es ablegt, benannt nach der Vorlage des Speicherorts.";
+"Keep in place" = "Am Ort belassen";
+"File anew by the template" = "Nach Vorlage neu ablegen";
 
 /* scanning and the queue */
 "Scan a document" = "Dokument scannen";
 "From Photos" = "Aus Fotos";
 "From Files" = "Aus Dateien";
-"It lands in the inbox of %@; MatPaper reads the text and suggests the filing." = "Es landet im Eingang von %@; MatPaper liest den Text und schlägt die Ablage vor.";
+"It goes into the inbox of %@. MatPaper reads the text and suggests the filing." = "Es landet im Eingang von %@. MatPaper liest den Text und schlägt die Ablage vor.";
 "Queue" = "Warteschlange";
 "Uploaded" = "Hochgeladen";
 "Clear" = "Leeren";
-"This device has no document camera. Take the file from Files or Photos." = "Dieses Gerät hat keine Dokumentenkamera. Nimm die Datei aus Dateien oder Fotos.";
 "The photos could not be read." = "Die Fotos konnten nicht gelesen werden.";
 "Into the inbox" = "In den Eingang";
 "Upload" = "Hochladen";
-"Read from the first page on this iPhone – MatPaper suggests the rest in the inbox." = "Auf diesem iPhone von der ersten Seite gelesen – den Rest schlägt MatPaper im Eingang vor.";
+"Read from the first page. You can change it." = "Von der ersten Seite gelesen. Du kannst ihn ändern.";
 "MatPaper" = "MatPaper";
 "Try again" = "Erneut versuchen";
 "Remove" = "Entfernen";
 "Waiting – %@" = "Wartet – %@";
-"Waiting for MatPaper" = "Wartet auf MatPaper";
+"Waiting for the connection" = "Wartet auf die Verbindung";
 "Uploading %@" = "Lädt %@ hoch";
 "Refused" = "Abgelehnt";
 "Was in MatPaper already" = "War schon in MatPaper";
 "Blocked in MatPaper (Delete and block)" = "In MatPaper gesperrt (Löschen und sperren)";
 "MatPaper has no storage location" = "MatPaper hat keinen Speicherort";
 "In the inbox – %@" = "Im Eingang – %@";
-"This MatPaper is no longer connected." = "Dieses MatPaper ist nicht mehr verbunden.";
+"This server is no longer connected." = "Dieser Server ist nicht mehr verbunden.";
 
 /* settings and signing in */
 "Version %@" = "Version %@";
-"Connect a MatPaper" = "MatPaper verbinden";
-"Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it." = "Jedes MatPaper meldet dieses iPhone über den Browser an; dort trennt Konto → Verbundene Apps es wieder.";
+"Connect server" = "Server verbinden";
 "Documents opened" = "Geöffnete Dokumente";
-"Delete the downloaded files" = "Geladene Dateien löschen";
+"Clear cache" = "Zwischenspeicher leeren";
 "On this iPhone" = "Auf diesem iPhone";
-"The lists and the documents opened stay on this iPhone, so they open offline too. Scans wait in the queue until MatPaper is reachable." = "Die Listen und die geöffneten Dokumente bleiben auf diesem iPhone und öffnen sich auch offline. Scans warten in der Warteschlange, bis MatPaper erreichbar ist.";
+"The documents stay on the server or NAS. Without a connection they open only after you have opened them again." = "Die Dokumente bleiben auf dem Server oder NAS. Ohne Verbindung öffnen sie sich erst wieder, wenn du sie neu geöffnet hast.";
 "Language" = "Sprache";
-"The app speaks the language of iOS; another one is chosen in the settings of iOS." = "Die App spricht die Sprache von iOS; eine andere wählst du in den Einstellungen von iOS.";
+"MatPaper speaks German and English. The language is changed in the settings of iOS." = "MatPaper spricht Deutsch und Englisch. Die Sprache änderst du in den Einstellungen von iOS.";
 "Version" = "Version";
-"Made by" = "Von";
 "Signed out" = "Abgemeldet";
 "Name" = "Name";
 "Address" = "Adresse";
@@ -153,25 +157,22 @@
 "Rights" = "Rechte";
 "Read and file" = "Lesen und ablegen";
 "Read only" = "Nur lesen";
-"This MatPaper is older or the key may only read: documents are shown, not changed." = "Dieses MatPaper ist älter oder der Schlüssel darf nur lesen: Dokumente werden gezeigt, nicht geändert.";
+"Documents on this server can be read here, not changed. Its version is older, or this device may only read." = "Auf diesem Server kannst du Dokumente hier nur lesen. Seine Version ist älter, oder dieses Gerät darf nur lesen.";
 "Device" = "Gerät";
-"Show this MatPaper" = "Dieses MatPaper zeigen";
-"Sign in again" = "Neu anmelden";
-"Remove from this iPhone" = "Von diesem iPhone entfernen";
-"Removing forgets the key and the documents kept here; MatPaper keeps everything. Disconnect the device in MatPaper under Account → Connected apps." = "Entfernen vergisst den Schlüssel und die hier gehaltenen Dokumente; MatPaper behält alles. Trenne das Gerät in MatPaper unter Konto → Verbundene Apps.";
-"Remove “%@”?" = "„%@“ entfernen?";
+"Show this connection" = "Diese Verbindung zeigen";
+"Connect again" = "Neu verbinden";
+"Disconnect …" = "Trennen …";
+"To sign this iPhone out on the server too, open Account › Connected apps in the browser." = "Auf dem Server meldest du dieses iPhone im Browser unter Konto › Verbundene Apps ab.";
+"Disconnect “%@”?" = "„%@“ trennen?";
 "Your documents in your pocket: search, read and file them, and scan letters straight into the inbox." = "Deine Dokumente in der Tasche: suchen, lesen, ablegen – und Briefe direkt in den Eingang scannen.";
-"Connect your MatPaper" = "Dein MatPaper verbinden";
-"You allow this iPhone in MatPaper in the browser. The app never sees your password." = "Du erlaubst dieses iPhone in MatPaper im Browser. Die App sieht nie dein Passwort.";
+"You sign in in the browser and allow this iPhone there. The app never sees your password." = "Du meldest dich im Browser an und erlaubst dort dieses iPhone. Die App sieht dein Passwort nie.";
 "paper.example.com" = "paper.example.com";
 "Connect" = "Verbinden";
-"Address of your MatPaper" = "Adresse deines MatPaper";
+"Address of the server" = "Adresse des Servers";
 "Your code" = "Dein Code";
-"Open MatPaper, check that it shows this code and allow the iPhone. The app goes on by itself." = "Öffne MatPaper, prüfe, dass es diesen Code zeigt, und erlaube das iPhone. Die App macht dann von selbst weiter.";
-"Open MatPaper" = "MatPaper öffnen";
-"The code expired. Please connect again." = "Der Code ist abgelaufen. Bitte verbinde dich neu.";
-"There is no MatPaper at this address (or it is too old for the app)." = "Unter dieser Adresse gibt es kein MatPaper (oder es ist zu alt für die App).";
-"The sign-in was refused or has expired. Please connect again." = "Die Anmeldung wurde abgelehnt oder ist abgelaufen. Bitte verbinde dich neu.";
+"Sign in in the browser, check that it shows this code and allow the iPhone. The app goes on by itself." = "Melde dich im Browser an, prüfe, ob er diesen Code zeigt, und erlaube das iPhone. Die App macht dann von selbst weiter.";
+"Open the browser" = "Browser öffnen";
+"The code expired. Please connect again." = "Der Code ist abgelaufen. Bitte verbinde neu.";
 
 /* the widgets (their views are in the app too) */
 "Nothing waits." = "Nichts wartet.";
@@ -186,41 +187,44 @@
 "The NAS cannot be reached. Is the iPhone in the same network?" = "Das NAS ist nicht erreichbar. Ist das iPhone im selben Netz?";
 "The share or the folder is not on the NAS." = "Die Freigabe oder der Ordner ist nicht auf dem NAS.";
 "This account may not write into the folder on the NAS." = "Dieses Konto darf nicht in den Ordner auf dem NAS schreiben.";
+"This account may not open the folder on the NAS." = "Dieses Konto darf den Ordner auf dem NAS nicht öffnen.";
 "The NAS is full." = "Das NAS ist voll.";
+"The NAS reports an error. Try again." = "Das NAS meldet einen Fehler. Versuche es erneut.";
+"The file could not be saved on this iPhone." = "Die Datei konnte auf diesem iPhone nicht gespeichert werden.";
 "Too many files of this name in the folder." = "Zu viele Dateien dieses Namens im Ordner.";
 "This library is no longer connected." = "Diese Bibliothek ist nicht mehr verbunden.";
-"This library has a newer format: update ThixPaper and this app." = "Diese Bibliothek hat ein neueres Format: Aktualisiere ThixPaper und diese App.";
-"Scan a letter: it lands in the folder Eingang, and ThixPaper files it." = "Scanne einen Brief: Er landet im Ordner Eingang, und ThixPaper legt ihn ab.";
+"This library has a newer format: update MatPaper on your computer and this app." = "Diese Bibliothek hat ein neueres Format: Aktualisiere MatPaper auf deinem Computer und diese App.";
+"This document is no longer there. Pull down to refresh the list." = "Dieses Dokument liegt nicht mehr dort. Ziehe die Liste nach unten, um sie zu aktualisieren.";
+"The port of the address is not valid." = "Der Port der Adresse ist ungültig.";
+"Scan a letter: it lands in the folder Eingang, and MatPaper on your computer files it." = "Scanne einen Brief: Er landet im Ordner Eingang, und MatPaper auf deinem Computer legt ihn ab.";
 "Saved searches" = "Gespeicherte Suchen";
-"ThixPaper takes them over on a computer: it reads the text, suggests the filing and files them by the template of the library." = "ThixPaper übernimmt sie auf einem Computer: Es liest den Text, schlägt die Ablage vor und legt sie nach der Vorlage der Bibliothek ab.";
+"MatPaper on your computer reads and files them." = "MatPaper auf deinem Computer liest sie und legt sie ab.";
 "Scans go into the folder Eingang of the library." = "Scans kommen in den Ordner Eingang der Bibliothek.";
-"Waits in the inbox of the library – ThixPaper takes it over." = "Wartet im Eingang der Bibliothek – ThixPaper übernimmt es.";
+"Waits in the inbox of the library – MatPaper on your computer takes it over." = "Wartet im Eingang der Bibliothek – MatPaper auf deinem Computer übernimmt es.";
 "Folder" = "Ordner";
 "Changed" = "Geändert";
-"ThixPaper has not read its text yet." = "ThixPaper hat seinen Text noch nicht gelesen.";
-"This document was not opened on this iPhone before: it needs the NAS." = "Dieses Dokument wurde auf diesem iPhone noch nicht geöffnet: Dafür braucht es das NAS.";
+"MatPaper on your computer has not read its text yet." = "MatPaper auf deinem Computer hat den Text noch nicht gelesen.";
 "nas.local" = "nas.local";
 "User" = "Benutzer";
 "Password" = "Passwort";
-"Show the shares" = "Freigaben anzeigen";
+"Show the shares" = "Freigaben zeigen";
 "NAS" = "NAS";
-"A library of ThixPaper on a share of your NAS (SMB) – no server. The password stays in the keychain of this iPhone." = "Eine Bibliothek von ThixPaper auf einer Freigabe deines NAS (SMB) – kein Server. Das Passwort bleibt im Schlüsselbund dieses iPhones.";
+"A MatPaper library on a share of your NAS (SMB), without a server. The password stays in the keychain of this iPhone." = "Eine MatPaper-Bibliothek auf einer Freigabe deines NAS (SMB), ohne Server. Das Passwort bleibt im Schlüsselbund dieses iPhones.";
 "Share" = "Freigabe";
+"No shares found for this account." = "Für dieses Konto wurden keine Freigaben gefunden.";
+"Shared folder" = "Freigabe";
 "Choose" = "Auswählen";
 "Up" = "Nach oben";
 "Folder of the library" = "Ordner der Bibliothek";
-"The library “%@” of ThixPaper." = "Die Bibliothek „%@“ von ThixPaper.";
-"This folder is no ThixPaper library yet: the app shows its documents all the same; ThixPaper makes it a library when it opens it." = "Dieser Ordner ist noch keine ThixPaper-Bibliothek: Die App zeigt seine Dokumente trotzdem; ThixPaper macht ihn zur Bibliothek, wenn es ihn öffnet.";
+"The MatPaper library “%@”." = "Die MatPaper-Bibliothek „%@“.";
+"This folder is not a MatPaper library yet. The app shows its documents all the same; MatPaper on your computer makes it a library when it opens it." = "Dieser Ordner ist noch keine MatPaper-Bibliothek. Die App zeigt seine Dokumente trotzdem; MatPaper auf deinem Computer macht ihn beim Öffnen zur Bibliothek.";
 "Name in the app" = "Name in der App";
-"Library on a NAS" = "Bibliothek auf einem NAS";
-"Add" = "Hinzufügen";
-"Add a library on a NAS" = "Bibliothek auf einem NAS hinzufügen";
-"Each MatPaper signs this iPhone in through the browser; Account → Connected apps there disconnects it. A library on a NAS is a folder of ThixPaper on a share, no server." = "Jedes MatPaper meldet dieses iPhone über den Browser an; dort trennt Konto → Verbundene Apps es wieder. Eine Bibliothek auf einem NAS ist ein Ordner von ThixPaper auf einer Freigabe, kein Server.";
+"Connect NAS" = "NAS verbinden";
+"A server signs this iPhone in through the browser. A library on a NAS is a folder on a share, without a server." = "Ein Server meldet dieses iPhone über den Browser an. Eine Bibliothek auf einem NAS ist ein Ordner auf einer Freigabe, ohne Server.";
 "Library" = "Bibliothek";
 "New password" = "Neues Passwort";
-"Save the password" = "Passwort sichern";
-"Open a library on a NAS" = "Bibliothek auf einem NAS öffnen";
-"A library of ThixPaper in a folder of your NAS – no server: read it and scan into its inbox." = "Eine Bibliothek von ThixPaper in einem Ordner deines NAS – kein Server: lesen und in ihren Eingang scannen.";
+"Check and save" = "Prüfen und speichern";
+"A MatPaper library in a folder of your NAS, without a server: read it and scan into its inbox." = "Eine MatPaper-Bibliothek in einem Ordner deines NAS, ohne Server: lesen und in ihren Eingang scannen.";
 
 /* the scanner and the page editor */
 "Look" = "Aussehen";
@@ -248,7 +252,7 @@
 "Auto" = "Auto";
 "Manual" = "Manuell";
 "Takes a page by itself when it holds still" = "Nimmt eine Seite von selbst auf, sobald sie stillhält";
-"MatPaper may not use the camera: allow it in the settings of iOS." = "MatPaper darf die Kamera nicht nutzen: Erlaube es in den Einstellungen von iOS.";
+"MatPaper has no access to the camera." = "MatPaper hat keinen Zugriff auf die Kamera.";
 "This device has no camera. Take the file from Files or Photos." = "Dieses Gerät hat keine Kamera. Nimm die Datei aus Dateien oder Fotos.";
 "Starting the camera …" = "Kamera startet …";
 "Taking the page …" = "Seite wird aufgenommen …";
@@ -262,18 +266,18 @@
 "Move left" = "Nach links";
 "Move right" = "Nach rechts";
 "Delete the page" = "Seite löschen";
-"Open the camera with the tab" = "Kamera mit dem Tab öffnen";
+"Open the camera right away" = "Kamera sofort öffnen";
 "Take pages by themselves" = "Seiten von selbst aufnehmen";
 "Look of new pages" = "Aussehen neuer Seiten";
 "The camera finds the document, outlines it and takes it once it holds still; every page can be cut, turned and changed before the upload." = "Die Kamera erkennt das Dokument, umrandet es und nimmt es auf, sobald es stillhält; jede Seite lässt sich vor dem Hochladen zuschneiden, drehen und ändern.";
 
 /* delete and block */
-"It goes into MatPaper's bin, and an import or upload of the same file is left out from now on." = "Es kommt in den Papierkorb von MatPaper, und ein Import oder Upload derselben Datei wird ab jetzt ausgelassen.";
+"It goes into MatPaper's trash, and an import skips the same file from now on." = "Es kommt in den Papierkorb von MatPaper, und ein Import überspringt dieselbe Datei ab jetzt.";
 "Delete and block “%@”?" = "„%@“ löschen und sperren?";
 "Move to the trash" = "In den Papierkorb";
-"It goes into the trash of the library. “Delete and block” also keeps a scan or an import of ThixPaper from bringing the same file in again." = "Es kommt in den Papierkorb der Bibliothek. „Löschen und sperren“ verhindert außerdem, dass ein Scan oder Import von ThixPaper dieselbe Datei wieder hereinholt.";
-"Filing and editing happen in ThixPaper." = "Ablegen und Bearbeiten geschieht in ThixPaper.";
-"Into the trash of the library, as ThixPaper does; ThixPaper brings it back or empties the trash." = "In den Papierkorb der Bibliothek, wie bei ThixPaper; ThixPaper holt es zurück oder leert den Papierkorb.";
+"It goes into the trash of the library. “Delete and block” also keeps a scan or an import from bringing the same file in again." = "Es kommt in den Papierkorb der Bibliothek. „Löschen und sperren“ verhindert auch, dass ein Scan oder ein Import dieselbe Datei wieder hereinholt.";
+"You file and edit in MatPaper on your computer." = "Ablegen und Bearbeiten geht in MatPaper auf deinem Computer.";
+"Into the trash of the library. MatPaper on your computer brings it back or empties the trash." = "In den Papierkorb der Bibliothek. MatPaper auf deinem Computer holt es zurück oder leert den Papierkorb.";
 
 /* The review of the inbox (10.12.2026) */
 "%lld of %lld" = "%1$lld von %2$lld";
@@ -287,7 +291,7 @@
 "Confirmed: %@" = "Übernommen: %@";
 "Ignored: %@" = "Ignoriert: %@";
 "Deleted and blocked: %@" = "Gelöscht und gesperrt: %@";
-"Into the bin: %@" = "In den Papierkorb: %@";
+"Into the trash: %@" = "In den Papierkorb: %@";
 "Undo" = "Rückgängig";
 "Review one by one" = "Einzeln durchgehen";
 
@@ -311,20 +315,20 @@
 "Import" = "Import";
 "Export" = "Export";
 "History" = "Verlauf";
-"No import rule yet" = "Noch keine Import-Regel";
+"No import rule yet" = "Noch keine Importregel";
 "A rule brings documents from a folder of the server, a mailbox or a network share. Set one up in MatPaper." = "Eine Regel holt Dokumente aus einem Ordner des Servers, einem Postfach oder einer Netzwerkfreigabe. Richte sie in MatPaper ein.";
 "No export task yet" = "Noch keine Export-Aufgabe";
 "An export copies chosen documents into a storage location, a backup saves MatPaper. Set one up in MatPaper." = "Ein Export kopiert ausgewählte Dokumente in einen Speicherort, eine Sicherung sichert MatPaper. Richte sie in MatPaper ein.";
 "Nothing has run yet" = "Noch nichts gelaufen";
 "Open in MatPaper" = "In MatPaper öffnen";
 "Group “%@”" = "Gruppe „%@“";
-"Import rules" = "Import-Regeln";
+"Import rules" = "Importregeln";
 "Swipe right to run a rule now, left to switch it off." = "Nach rechts wischen führt eine Regel jetzt aus, nach links schaltet sie aus.";
 "Export tasks" = "Export-Aufgaben";
 "All runs" = "Alle Läufe";
 "Failed" = "Fehler";
 "Running" = "Läuft";
-"The tasks need MatPaper: it cannot be reached." = "Die Aufgaben brauchen MatPaper – er ist gerade nicht erreichbar.";
+"The tasks could not be loaded" = "Die Aufgaben konnten nicht geladen werden";
 "Stop" = "Stoppen";
 "Run now" = "Jetzt ausführen";
 "Switch off" = "Ausschalten";
@@ -338,7 +342,7 @@
 "With the group “%@”" = "Mit der Gruppe „%@“";
 "Next run" = "Nächster Lauf";
 "Last run" = "Letzter Lauf";
-"Documents of the last run" = "Dokumente im letzten Lauf";
+"In the last run" = "Im letzten Lauf";
 "Latest runs" = "Letzte Läufe";
 "Brought in lately" = "Zuletzt geholt";
 "The default location" = "Der Standard-Speicherort";
@@ -346,10 +350,10 @@
 "Straight into the archive, past the inbox" = "Direkt ins Archiv, am Eingang vorbei";
 "Into the common area" = "In den gemeinsamen Bereich";
 "Target" = "Ziel";
-"What would it pick up now?" = "Was würde sie jetzt holen?";
+"What matches the rule?" = "Was passt zur Regel?";
 "Start over" = "Neu beginnen";
 "Edit in MatPaper" = "In MatPaper bearbeiten";
-"The dry run changes nothing. Mailboxes, shares and passwords are set up in MatPaper's browser." = "Der Probelauf ändert nichts. Postfächer, Freigaben und Passwörter richtest du in MatPaper im Browser ein.";
+"The dry run changes nothing. Mailboxes, shares and passwords are set up in MatPaper in the browser." = "Der Probelauf ändert nichts. Postfächer, Freigaben und Passwörter richtest du in MatPaper im Browser ein.";
 "Start “%@” over?" = "„%@“ neu beginnen?";
 "The rule forgets where it stopped and may bring documents deleted since once more." = "Die Regel vergisst, wo sie stehen geblieben ist, und kann Dokumente, die seither gelöscht wurden, noch einmal holen.";
 "Kind" = "Art";
@@ -360,10 +364,16 @@
 "Server" = "Server";
 "Mailbox folder" = "Postfach-Ordner";
 "From contains" = "Absender enthält";
+"To contains" = "Empfänger enthält";
 "Subject contains" = "Betreff enthält";
+"Pattern for the sender" = "Muster für den Absender";
+"Pattern for the subject" = "Muster für den Betreff";
 "Attachments" = "Anhänge";
 "Only unread mails" = "Nur ungelesene Mails";
 "The mail itself as a PDF" = "Die Mail selbst als PDF";
+"Period" = "Zeitraum";
+"From %@" = "Ab %@";
+"At most per run" = "Höchstens je Lauf";
 "Brought in" = "Geholt";
 "Source" = "Quelle";
 "Rules, in their order" = "Regeln in ihrer Reihenfolge";
@@ -378,23 +388,26 @@
 "Names" = "Namen";
 "Copied into" = "Kopiert nach";
 "Task" = "Aufgabe";
-"State" = "Zustand";
 "Started" = "Gestartet";
 "Duration" = "Dauer";
+"Processed" = "Verarbeitet";
 "The run wrote nothing." = "Der Lauf hat nichts protokolliert.";
 "Log" = "Protokoll";
 "Run" = "Lauf";
 "The source cannot be read." = "Die Quelle lässt sich nicht lesen.";
 "MatPaper looks into the source …" = "MatPaper sieht in der Quelle nach …";
-"Nothing new" = "Nichts Neues";
-"The rule would bring nothing in right now." = "Die Regel würde gerade nichts holen.";
+"Nothing found" = "Nichts gefunden";
+"Nothing matches the rule." = "Nichts passt zur Regel.";
+"Nothing matches among the %lld checked; there are more that were not checked." = "Unter den %lld geprüften passt nichts; weitere wurden nicht geprüft.";
+"There are more that were not checked." = "Weitere wurden nicht geprüft.";
+"What it has brought in already, it does not bring in again." = "Was sie schon geholt hat, holt sie nicht noch einmal.";
 "Dry run" = "Probelauf";
 "IMAP mailbox" = "IMAP-Postfach";
 "POP3 mailbox" = "POP3-Postfach";
 "Network share" = "Netzwerkfreigabe";
 "Folder of the server" = "Ordner des Servers";
-"Import rule" = "Import-Regel";
-"Import group" = "Import-Gruppe";
+"Import rule" = "Importregel";
+"Import group" = "Importgruppe";
 "Export task" = "Export-Aufgabe";
 "Search of a storage location" = "Speicherort durchsuchen";
 "Aligning a storage location" = "Speicherort ausrichten";
@@ -404,7 +417,8 @@
 "Moved to %@" = "Verschoben nach %@";
 "Moved" = "Verschoben";
 "Left as it is" = "Bleibt, wie es ist";
-"%lld of the newest %lld would come in now." = "%1$lld der neuesten %2$lld würden jetzt geholt.";
+"Marked as read" = "Als gelesen markiert";
+"Marked as important" = "Als wichtig markiert";
 "Check" = "Prüfen";
 
 /* the suggestions of the inbox: taken ones checked, a second tap puts them back (11.12.2026) */
@@ -434,14 +448,121 @@
 "No document has this number yet – it is free." = "Noch kein Dokument hat diese Nummer – sie ist frei.";
 "No document has this number." = "Kein Dokument hat diese Nummer.";
 "Scan a label" = "Barcode scannen";
-"Scan the label" = "Etikett scannen";
-"The archive number on a paper original – opens its document" = "Die Archivnummer auf einem Papier-Original – öffnet das Dokument";
-"Find a paper original" = "Papier-Original finden";
+"Scan the label" = "Barcode scannen";
+"The archive number on a paper original – opens its document" = "Die Archivnummer auf einem Papieroriginal – öffnet das Dokument";
+"Find a paper original" = "Papieroriginal finden";
 "Photos of letters are straightened like a scan" = "Fotos von Briefen werden wie ein Scan begradigt";
 "PDFs, pictures, e-invoices and ZIP archives as they are" = "PDFs, Bilder, E-Rechnungen und ZIP-Archive, wie sie sind";
 
 /* Dokumente: the scan menu; the inbox: a long press deletes without the question (11.12.2026) */
 "Barcode" = "Barcode";
 "Delete and block now" = "Sofort löschen und sperren";
-"Move to the bin now" = "Sofort in den Papierkorb";
+"Move to the trash now" = "Sofort in den Papierkorb";
 "Hold the button to do it without this question." = "Halte den Knopf gedrückt, um es ohne diese Frage zu tun.";
+
+/* What went wrong on the way to a server (Shared/ErrorText.swift; the first seven in the share extension too) */
+"The server cannot be reached." = "Der Server ist nicht erreichbar.";
+"The server has a problem right now. Please try again later." = "Der Server hat gerade ein Problem. Bitte versuche es später noch einmal.";
+"The server no longer accepts this iPhone. Connect it again." = "Der Server nimmt dieses iPhone nicht mehr an. Verbinde es neu.";
+"The server cannot be reached. Check the address and the network." = "Der Server ist nicht erreichbar. Prüfe die Adresse und das Netz.";
+
+/* The queue and its files (Shared: in the share extension too) */
+"Found again: this file was still on this iPhone. Send it or delete it." = "Wiedergefunden: Diese Datei lag noch auf diesem iPhone. Sende sie oder lösche sie.";
+"The archive contains no documents." = "Das Archiv enthält keine Dokumente.";
+"Not taken over: %@" = "Nicht übernommen: %@";
+"The queue cannot be read right now. Please try again." = "Die Warteschlange lässt sich gerade nicht lesen. Bitte versuche es erneut.";
+"There is not enough space left on this iPhone." = "Auf diesem iPhone ist nicht genug Speicherplatz frei.";
+"The file is no longer there." = "Die Datei ist nicht mehr da.";
+"The file could not be put into the queue. Please try again." = "Die Datei konnte nicht in die Warteschlange gelegt werden. Bitte versuche es erneut.";
+"ZIP files cannot go into a library on a NAS. Unpack them first." = "ZIP-Dateien kann eine Bibliothek auf dem NAS nicht aufnehmen. Entpacke sie vorher.";
+"A library on a NAS cannot take this kind of file." = "Diese Dateiart kann eine Bibliothek auf dem NAS nicht aufnehmen.";
+"“%@” could not be read." = "„%@“ konnte nicht gelesen werden.";
+"The files could not be read." = "Die Dateien konnten nicht gelesen werden.";
+"Send to" = "Senden an";
+"Share the file" = "Datei teilen";
+"Delete “%@”? It has not been uploaded yet." = "„%@“ löschen? Es ist noch nicht hochgeladen.";
+"Delete “%@”? Not everything in it arrived." = "„%@“ löschen? Daraus ist nicht alles angekommen.";
+
+/* A scan that was begun and not uploaded */
+"Not uploaded yet" = "Noch nicht hochgeladen";
+"Continue the scan" = "Scan fortsetzen";
+"Continue the scan?" = "Scan fortsetzen?";
+"Later" = "Später";
+"Discard" = "Verwerfen";
+"The page could not be read." = "Die Seite konnte nicht gelesen werden.";
+"Page %lld could not be read." = "Seite %lld konnte nicht gelesen werden.";
+"%lld of %lld photos could not be loaded." = "%1$lld von %2$lld Fotos konnten nicht geladen werden.";
+"One of %lld photos could not be loaded." = "Eins von %lld Fotos konnte nicht geladen werden.";
+"PDFs, pictures and e-invoices as they are" = "PDFs, Bilder und E-Rechnungen, wie sie sind";
+
+/* Deleting a document that was never filed: MatPaper keeps no file of it (App/Views/DeleteText.swift) */
+"Delete for good" = "Endgültig löschen";
+"Delete for good now" = "Sofort endgültig löschen";
+"Deleted: %@" = "Gelöscht: %@";
+"This document has not been filed yet, so its file is deleted for good." = "Dieses Dokument ist noch nicht abgelegt, deshalb wird seine Datei endgültig gelöscht.";
+"This document has not been filed yet, so its file is deleted for good. “Delete and block” also keeps an import from bringing the same file in again." = "Dieses Dokument ist noch nicht abgelegt, deshalb wird seine Datei endgültig gelöscht. „Löschen und sperren“ verhindert außerdem, dass ein Import dieselbe Datei wieder hereinholt.";
+"This document has not been filed yet, so its file is deleted for good. An import skips the same file from now on." = "Dieses Dokument ist noch nicht abgelegt, deshalb wird seine Datei endgültig gelöscht. Ein Import überspringt dieselbe Datei ab jetzt.";
+
+/* Writing into a library on a NAS (NAS: in the share extension too) */
+"The blocklist of the library cannot be read, so nothing was deleted." = "Die Sperrliste der Bibliothek lässt sich nicht lesen. Es wurde nichts gelöscht.";
+"An encrypted connection to this server is not possible at this address. If it is in your own network, enter its IP address." = "Zu diesem Server ist unter dieser Adresse keine verschlüsselte Verbindung möglich. Steht er in deinem eigenen Netz, gib seine IP-Adresse ein.";
+"Without https the app connects only in your own network, and there best by the IP address of the server, for example 192.168.1.20. Otherwise the address must start with https://." = "Ohne https verbindet die App nur in deinem eigenen Netz und dort am besten über die IP-Adresse des Servers, zum Beispiel 192.168.1.20. Sonst muss die Adresse mit https:// beginnen.";
+"The certificate of this server is not valid. Ask whoever runs the server." = "Das Zertifikat dieses Servers ist nicht gültig. Frage die Person, die den Server betreibt.";
+"The server did not answer as MatPaper does. Please try again later." = "Der Server hat nicht wie MatPaper geantwortet. Bitte versuche es später noch einmal.";
+"This is too large for the server or a proxy in front of it." = "Das ist zu groß für den Server oder einen Proxy davor.";
+"The sign-in was refused in the browser." = "Die Anmeldung wurde im Browser abgelehnt.";
+"The server cannot be reached. Check the address, the network and whether MatPaper may use the local network: Settings › Privacy & Security › Local Network." = "Der Server ist nicht erreichbar. Prüfe die Adresse, das Netz und ob MatPaper das lokale Netzwerk benutzen darf: Einstellungen › Datenschutz & Sicherheit › Lokales Netzwerk.";
+"An encrypted connection to this server is not possible at this address. In your own network you can connect without encryption. Others in this network could then read along." = "Zu diesem Server ist unter dieser Adresse keine verschlüsselte Verbindung möglich. In deinem eigenen Netz kannst du ohne Verschlüsselung verbinden. Andere in diesem Netz könnten dann mitlesen.";
+"There is no %@ at this address, or the server needs an update." = "Unter dieser Adresse gibt es kein %@, oder der Server braucht ein Update.";
+"Connect without encryption" = "Ohne Verschlüsselung verbinden";
+
+/* what a page shows while it loads, when that failed, and what a button could not do */
+"Connections" = "Verbindungen";
+"Status" = "Status";
+"Connecting …" = "Verbindet …";
+"Connected" = "Verbunden";
+"Not reachable" = "Nicht erreichbar";
+"Disconnect" = "Trennen";
+"The lists and documents kept on this iPhone are removed. Everything stays on the server." = "Die auf diesem iPhone gespeicherten Listen und Dokumente werden entfernt. Auf dem Server bleibt alles.";
+"The lists and documents kept on this iPhone are removed. Everything stays on the NAS." = "Die auf diesem iPhone gespeicherten Listen und Dokumente werden entfernt. Auf dem NAS bleibt alles.";
+"It goes into the folder Eingang of %@. MatPaper on your computer takes it over." = "Es landet im Ordner „Eingang“ von „%@“. MatPaper auf deinem Computer übernimmt es.";
+"Getting the photos ready …" = "Fotos werden vorbereitet …";
+"Getting the files ready …" = "Dateien werden vorbereitet …";
+"The documents could not be loaded" = "Die Dokumente konnten nicht geladen werden";
+"That did not work" = "Das hat nicht geklappt";
+"No failed runs" = "Keine fehlgeschlagenen Läufe";
+"Nothing is running" = "Gerade läuft nichts";
+"Nothing here yet" = "Noch keine Einträge";
+"Type a name in the search to create it." = "Gib in der Suche einen Namen ein, um ihn anzulegen.";
+"No document found" = "Kein Dokument erkannt";
+"Open Settings" = "Einstellungen öffnen";
+"The camera does not work beside another app. Open MatPaper in full screen." = "Neben einer anderen App funktioniert die Kamera nicht. Öffne MatPaper im Vollbild.";
+"Another app is using the camera." = "Eine andere App benutzt gerade die Kamera.";
+"The device is too warm for the camera. Wait a moment." = "Das Gerät ist zu warm für die Kamera. Warte einen Moment.";
+"The camera is paused." = "Die Kamera ist angehalten.";
+
+/* the page of a scan, the settings, connecting */
+"Turn to the left" = "Nach links drehen";
+"Turn to the right" = "Nach rechts drehen";
+"Find the document again" = "Dokument neu erkennen";
+"Use the whole photo" = "Ganzes Foto verwenden";
+"Turn the page" = "Drehen";
+"Left" = "Nach links";
+"Right" = "Nach rechts";
+"Down" = "Nach unten";
+"On" = "An";
+"Off" = "Aus";
+"App" = "App";
+"About" = "Über";
+"Privacy" = "Datenschutz";
+"Privacy policy" = "Datenschutzerklärung";
+"Help and support" = "Hilfe und Support";
+"Imprint" = "Impressum";
+"No advertising, no tracking, no analytics. Your documents are on this iPhone and on the server or NAS you connect." = "Keine Werbung, kein Tracking, keine Analyse. Deine Dokumente liegen auf diesem iPhone und auf dem Server oder NAS, den du verbindest.";
+"Share the scans first" = "Scans zuerst teilen";
+"Change address" = "Adresse ändern";
+"That is not a valid address. Example: paper.example.com" = "Das ist keine gültige Adresse. Beispiel: paper.example.com";
+"The server named no valid page for the sign-in. Its public address must start with https://." = "Der Server nennt keine gültige Anmeldeseite. Seine öffentliche Adresse muss mit https:// beginnen.";
+"Electricity bill 2026" = "Stromabrechnung 2026";
+"Bakery receipt" = "Quittung Bäckerei";
+"Delivery note" = "Lieferschein";

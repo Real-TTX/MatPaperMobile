@@ -1,7 +1,7 @@
 import Foundation
 import MatKit
 
-// MatPaper's `/api/v1` (MatPaper docs/API.md; ThixPaper's MatPaperClient is the desktop client of the same contract). Every call acts as the person
+// MatPaper's `/api/v1` (MatPaper docs/API.md; MatPaper Desktop's MatPaperClient is the desktop client of the same contract). Every call acts as the person
 // who allowed this iPhone: the key sees and changes exactly what they may in the browser. Refusals are `{"errors": {"<field>": "<message>"}}`
 // (MatKit's `MatAPIError` reads them), in the language of the request.
 
@@ -50,6 +50,7 @@ struct PaperMe: Codable, Equatable, Sendable {
     var canFile: Bool { canWrite && has(.filing) }
     var canDelete: Bool { canWrite && has(.delete) }
     var canBlock: Bool { canWrite && has(.block) }
+    func mayBlock(_ document: PaperDocument) -> Bool { canBlock && document.canBeBlocked }
     var hasInbox: Bool { has(.inbox) }
     var hasTrash: Bool { has(.trash) }
     var canShare: Bool { canWrite && has(.share) }
@@ -125,7 +126,17 @@ struct PaperDocument: Codable, Hashable, Identifiable, Sendable {
     var isIgnored: Bool { review == "ignored" }
     /// Only a document of the inbox a storage search found can be ignored, not one whose file waits in the staging area.
     var mayBeIgnored: Bool { isPending && isStaged != true }
+    /// Deleting takes its file for good: MatPaper's trash keeps only the file of a document that was filed, one of the staging area is deleted with it (and never
+    /// comes back: 409). An older MatPaper does not say which it is – what waits in the inbox lies there nearly always.
+    var losesFile: Bool { isStaged ?? isPending }
+    /// Its file lies in a storage location already: it was filed – or, in the inbox, a storage search found it there. An older MatPaper does not say.
+    var isInPlace: Bool { isStaged == false }
+    /// "Delete and block" can block it. MatPaper blocks by the checksum of the content, and a found file it has not read yet has none: that one would only be
+    /// deleted.
+    var canBeBlocked: Bool { !isInPlace || contentHash?.isEmpty == false }
     var isReading: Bool { processing == "queued" || processing == "running" }
+    /// A found file MatPaper has not read: it leaves that until somebody asks for it, or confirms the document.
+    var isUnread: Bool { processing == "deferred" }
     var isPDF: Bool { contentType == "application/pdf" || fileName?.lowercased().hasSuffix(".pdf") == true }
     /// What may be changed: `canEdit` of a newer MatPaper; an older one says nothing (the server decides).
     var editable: Bool { canEdit ?? true }
@@ -218,11 +229,12 @@ struct UploadAnswer: Codable, Sendable {
 
 /// The days of MatPaper (`yyyy-MM-dd`, no time zone): read and written as the day they name in the calendar of the device.
 enum PaperDate {
-    private static let calendar: Calendar = {
+    /// Asked for anew each time: the app may outlive a journey into another time zone.
+    private static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         return calendar
-    }()
+    }
 
     static func day(_ text: String) -> Date? {
         let parts = text.prefix(10).split(separator: "-").compactMap { Int($0) }
@@ -245,22 +257,44 @@ struct DocumentFilter: Codable, Hashable, Sendable {
         case asnDesc = "asn_desc"
     }
 
+    /// The part of a library a saved search of MatPaper on the computer looks at (its `scope`); a MatPaper has none.
+    enum Part: String, Codable, Sendable {
+        case inbox
+        /// added in the last 30 days
+        case recent
+        /// with the amount of an invoice
+        case withAmount
+    }
+
     var text = ""
+    /// Nil: everything that is filed.
+    var part: Part?
     var correspondents: [Named] = []
     var type: Named?
     var tags: [Named] = []
     var allTags = false
     var project: Named?
-    var from: Date?
-    var to: Date?
+    /// The first and the last day as MatPaper names them (`yyyy-MM-dd`), so a journey into another time zone does not move them.
+    private var firstDay: String?
+    private var lastDay: String?
     var sort = Sort.added
 
-    var isEmpty: Bool { correspondents.isEmpty && type == nil && tags.isEmpty && project == nil && from == nil && to == nil }
-    var activeCount: Int {
-        (correspondents.isEmpty ? 0 : 1) + (type == nil ? 0 : 1) + (tags.isEmpty ? 0 : 1) + (project == nil ? 0 : 1) + (from == nil && to == nil ? 0 : 1)
+    var from: Date? {
+        get { firstDay.flatMap(PaperDate.day) }
+        set { firstDay = newValue.map(PaperDate.text) }
     }
 
-    /// The parameters of the list (`view=web`: what the browser shows) – `review` is the list: the archive, the inbox, the ignored, the bin.
+    var to: Date? {
+        get { lastDay.flatMap(PaperDate.day) }
+        set { lastDay = newValue.map(PaperDate.text) }
+    }
+
+    var isEmpty: Bool { activeCount == 0 }
+    var activeCount: Int {
+        [part != nil, !correspondents.isEmpty, type != nil, !tags.isEmpty, project != nil, firstDay != nil || lastDay != nil].filter { $0 }.count
+    }
+
+    /// The parameters of the list (`view=web`: what the browser shows) – `review` is the list: the archive, the inbox, the ignored, the trash.
     func query(review: String, web: Bool) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
         if web { items.append(URLQueryItem(name: "view", value: "web")) }
@@ -272,8 +306,8 @@ struct DocumentFilter: Codable, Hashable, Sendable {
         for tag in tags { items.append(URLQueryItem(name: "tag", value: String(tag.id))) }
         if allTags && tags.count > 1 { items.append(URLQueryItem(name: "tagMatch", value: "all")) }
         if let project { items.append(URLQueryItem(name: "project", value: String(project.id))) }
-        if let from { items.append(URLQueryItem(name: "from", value: PaperDate.text(from))) }
-        if let to { items.append(URLQueryItem(name: "to", value: PaperDate.text(to))) }
+        if let firstDay { items.append(URLQueryItem(name: "from", value: firstDay)) }
+        if let lastDay { items.append(URLQueryItem(name: "to", value: lastDay)) }
         if sort != .added { items.append(URLQueryItem(name: "sort", value: sort.rawValue)) }
         return items
     }
@@ -303,17 +337,57 @@ struct DocumentChange: Sendable {
 
 struct PaperAPI: Sendable {
     let client: MatClient
+    /// The same MatPaper for what it works on while the app waits (`limit`). A session has one limit for all its requests, so this is one of its own.
+    private let patientClient: MatClient
+
+    init(client: MatClient, patientSession: URLSession = PaperAPI.patientSession) {
+        self.client = client
+        patientClient = MatClient(baseURL: client.baseURL, token: client.token, session: patientSession)
+    }
 
     /// `MatPaper/<version> (ios)` – MatPaper's log names the app.
     static let userAgent = "MatPaper/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0") (ios)"
 
-    static let session: URLSession = {
+    static let session = URLSession(configuration: configuration(usualLimit))
+    static let patientSession = URLSession(configuration: configuration(longLimit))
+
+    private static func configuration(_ limit: TimeInterval) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
         configuration.httpAdditionalHeaders = ["User-Agent": userAgent]
-        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForRequest = limit
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration)
-    }()
+        // iOS would keep lists and texts on its own, also of a MatPaper that was disconnected
+        configuration.urlCache = nil
+        return configuration
+    }
+
+    static let usualLimit: TimeInterval = 30
+    static let longLimit: TimeInterval = 300
+
+    /// How long MatPaper may take for its answer, in seconds. It answers at once, but for what it does before that: it moves the file of a changed document,
+    /// perhaps into a cloud, reads one anew, looks into a mailbox or a share – and says after half a minute itself which of them does not answer. An app that
+    /// hangs up before that blames MatPaper, and ends the upload into the cloud each time.
+    static func limit(_ method: String, _ path: String) -> TimeInterval {
+        let parts = path.split(separator: "/")
+        switch (method, parts.first, parts.last, parts.count) {
+        case ("PATCH", "documents", _, 2), ("POST", "documents", "analyze", 3), ("POST", "tasks", "preview", 4): return longLimit
+        default: return usualLimit
+        }
+    }
+
+    /// Asks MatPaper to do something, and waits as long as that may take.
+    func ask(_ method: String, _ path: String, json: Data? = nil) async throws -> Data {
+        let client = Self.limit(method, path) > Self.usualLimit ? patientClient : client
+        return try await client.send(client.request(path, method: method, json: json)).0
+    }
+
+    /// Throws away, once, what iOS kept of the answers for earlier versions of this app (each process has a cache of its own: the app, its share extension).
+    static func forgetKeptAnswers(in cache: URLCache = .shared, defaults: UserDefaults = .standard) {
+        let key = "answers.forgotten"
+        guard !defaults.bool(forKey: key) else { return }
+        cache.removeAllCachedResponses()
+        defaults.set(true, forKey: key)
+    }
 
     func me() async throws -> PaperMe { try await client.get("me") }
 
@@ -352,8 +426,7 @@ struct PaperAPI: Sendable {
 
     @discardableResult
     func change(_ id: Int64, _ change: DocumentChange) async throws -> PaperDocument {
-        let (data, _) = try await client.send(client.request("documents/\(id)", method: "PATCH", json: change.body))
-        return try MatClient.decoder.decode(PaperDocument.self, from: data)
+        try MatClient.decoder.decode(PaperDocument.self, from: await ask("PATCH", "documents/\(id)", json: change.body))
     }
 
     func delete(_ id: Int64, block: Bool = false) async throws {
@@ -361,19 +434,17 @@ struct PaperAPI: Sendable {
     }
 
     func restore(_ id: Int64) async throws -> PaperDocument {
-        let (data, _) = try await client.send(client.request("documents/\(id)/restore", method: "POST"))
-        return try MatClient.decoder.decode(PaperDocument.self, from: data)
+        try MatClient.decoder.decode(PaperDocument.self, from: await ask("POST", "documents/\(id)/restore"))
     }
 
     func analyze(_ id: Int64, overwrite: Bool) async throws -> PaperDocument {
         let body = JSONValue.object(["overwrite": .bool(overwrite)]).encoded()
-        let (data, _) = try await client.send(client.request("documents/\(id)/analyze", method: "POST", json: body))
-        return try MatClient.decoder.decode(PaperDocument.self, from: data)
+        return try MatClient.decoder.decode(PaperDocument.self, from: await ask("POST", "documents/\(id)/analyze", json: body))
     }
 
+    /// Has a found file read (`isUnread`; 409 for every other one): MatPaper answers at once that it is in the queue.
     func process(_ id: Int64) async throws -> PaperDocument {
-        let (data, _) = try await client.send(client.request("documents/\(id)/process", method: "POST"))
-        return try MatClient.decoder.decode(PaperDocument.self, from: data)
+        try MatClient.decoder.decode(PaperDocument.self, from: await ask("POST", "documents/\(id)/process"))
     }
 
     func suggestions(_ id: Int64) async throws -> Suggestions { try await client.get("documents/\(id)/suggestions") }
@@ -384,8 +455,7 @@ struct PaperAPI: Sendable {
 
     /// The next free number of a number range (nil: the default one, all an older MatPaper knows).
     func nextArchiveNumber(prefix: String?) async throws -> NextArchiveNumber {
-        let query = prefix.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.map { "?prefix=\($0)" } ?? ""
-        return try await client.get("archive-numbers/next\(query)")
+        try await client.get("archive-numbers/next", query: prefix.map { [URLQueryItem(name: "prefix", value: $0)] } ?? [])
     }
 
     func shareLinks(_ id: Int64) async throws -> [ShareLink] { try await client.get("documents/\(id)/share-links") }

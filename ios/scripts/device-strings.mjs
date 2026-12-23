@@ -10,7 +10,7 @@ import path from 'path';
 const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 const check = process.argv.includes('--check');
 // texts that mean the word itself, not this device (the folder "iPhone" of a phone's backup)
-const keep = [/the folder of a phone's backup/];
+const keep = [/the folder of a phone's backup/, /^for iPhone and iPad$/];
 const begin = '<!-- device: begin -->';
 const end = '<!-- device: end -->';
 

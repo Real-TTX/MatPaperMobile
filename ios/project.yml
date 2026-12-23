@@ -19,8 +19,8 @@ packages:
   # MatKit by its tag (github.com/Real-TTX/MatKit); MATKIT_LOCAL=1 (scripts/build.sh) adds the checkout ../../MatKit as a local package, which overrides it
   MatKit:
     url: https://github.com/Real-TTX/MatKit
-    from: 0.1.0
-  # SMB2 in Swift (MIT): the libraries on a NAS (ThixPaper's folders)
+    from: 0.3.1
+  # SMB2 in Swift (MIT): the libraries on a NAS (MatPaper Desktop's folders)
   SMBClient:
     url: https://github.com/kishikawakatsumi/SMBClient
     # main of April 2026: sets the times of an uploaded file (0.3.1 of 2024 could not)
@@ -59,8 +59,10 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSCameraUsageDescription: MatPaper scans letters and receipts with the camera into the inbox of your MatPaper.
-        NSLocalNetworkUsageDescription: MatPaper connects to your MatPaper and the libraries on your NAS in the local network.
+        NSCameraUsageDescription: MatPaper uses the camera to scan letters and receipts into your inbox.
+        NSLocalNetworkUsageDescription: MatPaper connects to your server and your NAS in the local network.
+        # "Save Image" of the share sheet: without this text iOS ends the app
+        NSPhotoLibraryAddUsageDescription: MatPaper saves the pictures you share into your photo library.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         ITSAppUsesNonExemptEncryption: false

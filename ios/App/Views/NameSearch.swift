@@ -56,6 +56,28 @@ extension DocumentFilter {
     }
 }
 
+/// A name that matches the text of the search.
+struct NameMatch: Identifiable {
+    let kind: NameKind
+    let entry: NameEntry
+
+    /// Each kind counts its names on its own, and in a library a tag and a project of the same name have the same number.
+    var id: String { "\(kind)-\(entry.id)" }
+
+    /// The names with the text in them: those that begin with it first, then the ones with the most documents – ten at most.
+    static func find(_ text: String, in names: NameLists) -> [NameMatch] {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return [] }
+        let matches = NameKind.allCases.flatMap { kind in
+            kind.entries(names).filter { $0.name.localizedCaseInsensitiveContains(text) }.map { NameMatch(kind: kind, entry: $0) }
+        }
+        func rank(_ match: NameMatch) -> (Int, Int) {
+            (match.entry.name.lowercased().hasPrefix(text.lowercased()) ? 0 : 1, -(match.entry.documentCount ?? 0))
+        }
+        return Array(matches.sorted { rank($0) < rank($1) }.prefix(10))
+    }
+}
+
 /// The names that match the text of the search, as chips above the results: a tap filters by the name and empties the search field (the results of
 /// the text stay visible below – the suggestions of iOS's search would hide them).
 struct NameSuggestions: View {
@@ -63,22 +85,14 @@ struct NameSuggestions: View {
     let names: NameLists
 
     var body: some View {
-        let text = filter.text.trimmingCharacters(in: .whitespaces)
-        let lower = text.lowercased()
-        let matches = text.isEmpty ? [] : NameKind.allCases.flatMap { kind in
-            kind.entries(names)
-                .filter { $0.name.localizedCaseInsensitiveContains(text) }
-                .map { (kind: kind, entry: $0) }
-        }
-        .sorted { ($0.entry.name.lowercased().hasPrefix(lower) ? 0 : 1, -($0.entry.documentCount ?? 0))
-                < ($1.entry.name.lowercased().hasPrefix(lower) ? 0 : 1, -($1.entry.documentCount ?? 0)) }
+        let matches = NameMatch.find(filter.text, in: names)
         if !matches.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     Text("Filter by")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(Array(matches.prefix(10)), id: \.entry.id) { match in
+                    ForEach(matches) { match in
                         Button {
                             filter.add(match.kind, match.entry.named)
                             filter.text = ""
@@ -96,6 +110,7 @@ struct NameSuggestions: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(MatTheme.paperGreen.opacity(0.12), in: Capsule())
+                            .chipTarget()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text("\(match.kind.title): \(match.entry.name)"))
@@ -103,7 +118,7 @@ struct NameSuggestions: View {
                     }
                 }
             }
-            .listRowSeparator(.hidden)
+            .chipRow()
         }
     }
 }
@@ -144,18 +159,23 @@ struct BrowseBar: View {
     let names: NameLists
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(NameKind.allCases.filter { !$0.entries(names).isEmpty }, id: \.self) { kind in
                         NavigationLink {
                             NameBrowser(kind: kind, entries: kind.entries(names)) { named in filter.add(kind, named) }
                         } label: {
-                            Label(kind.title, systemImage: kind.symbol)
+                            // no `Label`: in a list iOS puts its symbol into a column as wide as the ones of the rows
+                            HStack(spacing: 5) {
+                                Image(systemName: kind.symbol)
+                                Text(verbatim: kind.title)
+                            }
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(Color(.secondarySystemFill), in: Capsule())
+                                .chipTarget()
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("browse-\(kind)")
@@ -178,6 +198,7 @@ struct BrowseBar: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(Format.color(tag.color).opacity(0.16), in: Capsule())
+                                .chipTarget()
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("quickTag")
@@ -187,8 +208,7 @@ struct BrowseBar: View {
             }
         }
         // a horizontal scroll inside a list row: the row itself is no button
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+        .chipRow()
     }
 }
 
@@ -213,10 +233,13 @@ struct NameBrowser: View {
                     dismiss()
                 } label: {
                     NameEntryRow(kind: kind, entry: entry)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain) // the names are text, not links
                 .accessibilityIdentifier("browseName")
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
         .overlay {
             if shown.isEmpty { ContentUnavailableView.search }
@@ -262,9 +285,7 @@ struct DocumentResultsView: View {
     init(store: PaperStore, filter: DocumentFilter, title: String) {
         self.store = store
         self.title = title
-        let query = DocumentQuery(store: store)
-        query.filter = filter
-        _query = State(initialValue: query)
+        _query = State(initialValue: DocumentQuery(store: store, filter: filter))
     }
 
     var body: some View {
@@ -284,8 +305,11 @@ struct DocumentResultsView: View {
                     }
                 }
             }
+            if !query.items.isEmpty, let error = query.error {
+                LoadFailure(message: error) { await query.retry() }
+            }
             if !query.items.isEmpty {
-                Text(query.offline ? String(localized: "\(query.items.count) documents kept on this iPhone") : String(localized: "\(query.total) documents"))
+                Text(query.offline ? String(localized: "\(query.items.count) documents available offline") : String(localized: "\(query.total) documents"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -295,9 +319,7 @@ struct DocumentResultsView: View {
         .matReadableWidth()
         .listStyle(.plain)
         .overlay {
-            if query.items.isEmpty {
-                if query.loading { ProgressView() } else { ContentUnavailableView.search }
-            }
+            ListPlaceholder(state: query.state, retry: { await query.retry() }) { ContentUnavailableView.search }
         }
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
@@ -322,9 +344,10 @@ struct LibraryResultsView: View {
     let store: NASStore
     @State var filter: DocumentFilter
     let title: String
+    @State private var found: [PaperDocument]?
 
     var body: some View {
-        let documents = store.query(filter, pending: nil)
+        let documents = found ?? []
         List {
             if !filter.isEmpty {
                 ActiveFilters(filter: $filter)
@@ -346,8 +369,10 @@ struct LibraryResultsView: View {
         }
         .matReadableWidth()
         .listStyle(.plain)
+        .lookingUp($found, in: store, filter)
         .overlay {
-            if documents.isEmpty { ContentUnavailableView.search }
+            ListPlaceholder(state: found == nil ? .loading : ListState(count: documents.count, isKnown: store.refreshed != nil, status: store.status),
+                            retry: { await store.refresh() }) { ContentUnavailableView.search }
         }
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)

@@ -34,7 +34,7 @@
 			<string>%lld waren schon in MatPaper</string>
 		</dict>
 	</dict>
-	<key>%lld wait in the queue: the app sends them once MatPaper is reachable.</key>
+	<key>%lld waiting – the app uploads them as soon as there is a connection.</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
 		<string>%#@count@</string>
@@ -45,12 +45,22 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>lld</string>
 			<key>one</key>
-			<string>%lld wartet in der Warteschlange: Die App sendet sie, sobald MatPaper erreichbar ist.</string>
+			<string>%lld in der Warteschlange – die App lädt sie hoch, sobald eine Verbindung besteht.</string>
 			<key>other</key>
-			<string>%lld warten in der Warteschlange: Die App sendet sie, sobald MatPaper erreichbar ist.</string>
+			<string>%lld in der Warteschlange – die App lädt sie hoch, sobald eine Verbindung besteht.</string>
 		</dict>
 	</dict>
 	<!-- device: begin -->
+	<key>Found again: this file was still on this iPhone. Send it or delete it.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Wiedergefunden: Diese Datei lag noch auf diesem iPhone. Sende sie oder lösche sie.</string>
+			<key>ipad</key>
+			<string>Wiedergefunden: Diese Datei lag noch auf diesem iPad. Sende sie oder lösche sie.</string>
+		</dict>
+	</dict>
 	<key>The NAS cannot be reached. Is the iPhone in the same network?</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -59,6 +69,36 @@
 			<string>Das NAS ist nicht erreichbar. Ist das iPhone im selben Netz?</string>
 			<key>ipad</key>
 			<string>Das NAS ist nicht erreichbar. Ist das iPad im selben Netz?</string>
+		</dict>
+	</dict>
+	<key>The file could not be saved on this iPhone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Die Datei konnte auf diesem iPhone nicht gespeichert werden.</string>
+			<key>ipad</key>
+			<string>Die Datei konnte auf diesem iPad nicht gespeichert werden.</string>
+		</dict>
+	</dict>
+	<key>The server no longer accepts this iPhone. Connect it again.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Der Server nimmt dieses iPhone nicht mehr an. Verbinde es neu.</string>
+			<key>ipad</key>
+			<string>Der Server nimmt dieses iPad nicht mehr an. Verbinde es neu.</string>
+		</dict>
+	</dict>
+	<key>There is not enough space left on this iPhone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>iphone</key>
+			<string>Auf diesem iPhone ist nicht genug Speicherplatz frei.</string>
+			<key>ipad</key>
+			<string>Auf diesem iPad ist nicht genug Speicherplatz frei.</string>
 		</dict>
 	</dict>
 	<!-- device: end -->

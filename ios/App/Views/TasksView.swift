@@ -2,8 +2,8 @@ import MatKit
 import SwiftUI
 
 /// The tab Aufgaben (administrators of a MatPaper with the feature `tasks`): MatPaper's import rules and groups, its export tasks and the history –
-/// as ThixPaper's page Aufgaben › In MatPaper. Run now and stop, on and off, start over, the dry run, the log of a run; the forms of a rule
-/// (mailboxes, shares, passwords) stay in MatPaper's browser ("In MatPaper bearbeiten").
+/// as MatPaper Desktop's page Aufgaben › In MatPaper. Run now and stop, on and off, start over, the dry run, the log of a run; the forms of a rule
+/// (mailboxes, shares, passwords) stay in MatPaper in the browser ("In MatPaper bearbeiten").
 struct TasksView: View {
     let store: PaperStore
     @State private var board: TaskBoard
@@ -30,9 +30,11 @@ struct TasksView: View {
                 .listRowSeparator(.hidden)
                 .accessibilityIdentifier("tasksPart")
 
-                if let error = board.error {
+                if store.isSignedOut {
+                    if !state.isProblem { StatusBanner(store: store) }
+                } else if board.isLoaded, let error = board.error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(MatTheme.errorText)
                 }
 
                 switch part {
@@ -41,31 +43,38 @@ struct TasksView: View {
                 case .history: history
                 }
             }
+            .matGroupedBackground()
             .matReadableWidth()
             .listStyle(.insetGrouped)
             .overlay {
-                if board.loaded == false && board.error == nil {
-                    ProgressView()
-                } else if part == .imports && board.loaded && board.rules.isEmpty && board.groups.isEmpty {
-                    ContentUnavailableView("No import rule yet", systemImage: "tray.and.arrow.down",
-                                           description: Text("A rule brings documents from a folder of the server, a mailbox or a network share. Set one up in MatPaper."))
-                } else if part == .exports && board.loaded && board.exports.isEmpty {
-                    ContentUnavailableView("No export task yet", systemImage: "square.and.arrow.up.on.square",
-                                           description: Text("An export copies chosen documents into a storage location, a backup saves MatPaper. Set one up in MatPaper."))
-                } else if part == .history && board.loaded && board.runs.isEmpty {
-                    ContentUnavailableView("Nothing has run yet", systemImage: "clock.arrow.circlepath")
+                ListPlaceholder(state: state, failure: Text("The tasks could not be loaded"), retry: { await board.reload() }) {
+                    switch part {
+                    case .imports:
+                        ContentUnavailableView("No import rule yet", systemImage: "tray.and.arrow.down",
+                                               description: Text("A rule brings documents from a folder of the server, a mailbox or a network share. Set one up in MatPaper."))
+                    case .exports:
+                        ContentUnavailableView("No export task yet", systemImage: "square.and.arrow.up.on.square",
+                                               description: Text("An export copies chosen documents into a storage location, a backup saves MatPaper. Set one up in MatPaper."))
+                    case .history:
+                        ContentUnavailableView(TaskTexts.noRuns(board.historyState), systemImage: "clock.arrow.circlepath")
+                    }
                 }
             }
             .navigationTitle(Text("Tasks"))
             .navigationDestination(for: TaskRoute.self) { route in
-                switch route {
-                case .rule(let id): ImportRuleView(store: store, board: board, id: id)
-                case .group(let id): ImportGroupView(store: store, board: board, id: id)
-                case .export(let id): ExportTaskView(store: store, board: board, id: id)
-                case .run(let id): TaskRunView(store: store, id: id)
-                case .preview(let id): ImportPreviewView(store: store, id: id)
+                Group {
+                    switch route {
+                    case .rule(let id): ImportRuleView(store: store, board: board, id: id)
+                    case .group(let id): ImportGroupView(store: store, board: board, id: id)
+                    case .export(let id): ExportTaskView(store: store, board: board, id: id)
+                    case .run(let id): TaskRunView(store: store, board: board, id: id)
+                    case .preview(let id, let hasSyncState): ImportPreviewView(store: store, id: id, hasSyncState: hasSyncState)
+                    }
                 }
+                .actionError($board.actionError)
             }
+            // of this page; around the stack nobody would say it on the iPad while one of the pages below is open
+            .actionError($board.actionError)
             .navigationDestination(for: DocumentRef.self) { ref in
                 DocumentLoader(id: ref.id, store: store)
             }
@@ -84,13 +93,21 @@ struct TasksView: View {
             .refreshable { await board.reload() }
             .task { await board.reload() }
             .task(id: board.somethingRuns) {
-                // while something waits or runs: ask again every 3 s (as ThixPaper)
+                // while something waits or runs: ask again every 3 s (as MatPaper Desktop)
                 while board.somethingRuns && !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     guard !Task.isCancelled else { return }
                     await board.reload(quiet: true)
                 }
             }
+        }
+    }
+
+    private var state: ListState {
+        switch part {
+        case .imports: board.importState
+        case .exports: board.exportState
+        case .history: board.historyListState
         }
     }
 
@@ -174,6 +191,9 @@ struct TasksView: View {
                     if run.id == board.runs.last?.id { Task { await board.loadMoreRuns() } }
                 }
             }
+            if !board.runs.isEmpty, let error = board.runsError {
+                LoadFailure(message: error) { await board.loadMoreRuns() }
+            }
         } footer: {
             if board.runsTotal > 0 {
                 Text("\(board.runsTotal) runs")
@@ -190,98 +210,8 @@ enum TaskRoute: Hashable {
     case group(Int64)
     case export(Int64)
     case run(Int64)
-    case preview(Int64)
-}
-
-/// The lists of the tab, asked again while something runs.
-@MainActor
-@Observable
-final class TaskBoard {
-    let store: PaperStore
-    private(set) var rules: [ImportRule] = []
-    private(set) var groups: [ImportGroup] = []
-    private(set) var exports: [ExportTask] = []
-    private(set) var runs: [TaskRun] = []
-    private(set) var runsTotal = 0
-    private(set) var loaded = false
-    var error: String?
-    var historyState: String?
-    private var runsPage = 1
-
-    init(store: PaperStore) {
-        self.store = store
-    }
-
-    var canWrite: Bool { store.me?.canWrite ?? false }
-
-    var somethingRuns: Bool {
-        rules.contains(where: \.isBusy) || groups.contains(where: \.isBusy) || exports.contains(where: \.isBusy) || runs.contains(where: \.isRunning)
-    }
-
-    func reload(quiet: Bool = false) async {
-        guard let api = store.api else { return }
-        do {
-            async let rules = api.importRules()
-            async let groups = api.importGroups()
-            async let exports = api.exportTasks()
-            async let runs = api.history(state: historyState, page: 1)
-            let (r, g, e, h) = try await (rules, groups, exports, runs)
-            self.rules = r
-            self.groups = g.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            self.exports = e
-            self.runs = h.items
-            runsTotal = h.total
-            runsPage = 1
-            error = nil
-        } catch {
-            if !quiet || !loaded { self.error = PaperStore.isOffline(error) ? String(localized: "The tasks need MatPaper: it cannot be reached.") : error.localizedDescription }
-        }
-        loaded = true
-    }
-
-    func reloadRuns() async {
-        guard let api = store.api else { return }
-        if let page = try? await api.history(state: historyState, page: 1) {
-            runs = page.items
-            runsTotal = page.total
-            runsPage = 1
-        }
-    }
-
-    func loadMoreRuns() async {
-        guard let api = store.api, runs.count < runsTotal else { return }
-        if let page = try? await api.history(state: historyState, page: runsPage + 1) {
-            runsPage += 1
-            let known = Set(runs.map(\.id))
-            runs += page.items.filter { !known.contains($0.id) }
-        }
-    }
-
-    /// Run now, or stop what runs.
-    func runOrStop(_ kind: TaskKind, _ id: Int64, busy: Bool) async {
-        await act {
-            if busy {
-                try await $0.cancelTask(kind, id)
-            } else {
-                try await $0.runTask(kind, id)
-            }
-        }
-    }
-
-    func setEnabled(_ kind: TaskKind, _ id: Int64, _ enabled: Bool) async {
-        await act { try await $0.setEnabled(kind, id, enabled) }
-    }
-
-    func act(_ action: (PaperAPI) async throws -> Void) async {
-        guard let api = store.api else { return }
-        do {
-            try await action(api)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        await reload(quiet: true)
-    }
+    /// `hasSyncState`: the rule remembers where it stopped.
+    case preview(Int64, hasSyncState: Bool)
 }
 
 extension Connection {
@@ -289,6 +219,18 @@ extension Connection {
     func webPage(_ relative: String) -> URL? {
         guard let base = serverURL else { return nil }
         return base.appending(path: relative)
+    }
+
+    /// The form of a task in MatPaper's web; nil for what has none.
+    func editPage(_ kind: TaskKind, _ id: Int64) -> URL? {
+        let folder: String
+        switch kind {
+        case .import: folder = "ImportTasks"
+        case .importGroup: folder = "ImportGroups"
+        case .export: folder = "ExportTasks"
+        case .scan, .align: return nil
+        }
+        return webPage("System/\(folder)/Edit")?.appending(queryItems: [URLQueryItem(name: "id", value: String(id))])
     }
 }
 
@@ -308,6 +250,7 @@ extension View {
                         }
                     }
                     .tint(busy ? .orange : MatTheme.paperGreen)
+                    .disabled(board.isActing)
                 }
             }
             .swipeActions(edge: .trailing) {
@@ -322,6 +265,7 @@ extension View {
                         }
                     }
                     .tint(enabled ? .gray : MatTheme.paperGreen)
+                    .disabled(board.isActing)
                 }
             }
     }
@@ -336,13 +280,17 @@ struct TaskRow: View {
     let busy: Bool
     let lastRun: TaskRunInfo?
     let nextRun: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        // with the largest sizes of the text one below the other: beside the state a name would be broken in the middle of its words
+        let isLarge = typeSize.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             Image(systemName: symbol)
                 .font(.title3)
                 .foregroundStyle(enabled ? MatTheme.paperGreenText : .secondary)
-                .frame(width: 28)
+                .frame(minWidth: 28, maxWidth: isLarge ? nil : 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
                     .font(.headline)
@@ -350,20 +298,20 @@ struct TaskRow: View {
                 Text(verbatim: detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(isLarge ? 4 : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 if !enabled {
                     Text("Switched off")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(MatTheme.warningText)
                 } else if let next = nextRun.flatMap(ISODate.parse) {
                     Text("Next run \(next.formatted(.relative(presentation: .named)))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer(minLength: 4)
-            RunStateBadge(state: lastRun?.state, busy: busy, started: lastRun?.started)
+            if !isLarge { Spacer(minLength: 4) }
+            RunStateBadge(state: lastRun?.state, busy: busy, started: lastRun?.started, alignment: isLarge ? .leading : .trailing)
         }
         .padding(.vertical, 2)
     }
@@ -374,9 +322,10 @@ struct RunStateBadge: View {
     let state: String?
     let busy: Bool
     let started: Date?
+    var alignment = HorizontalAlignment.trailing
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 2) {
+        VStack(alignment: alignment, spacing: 2) {
             if busy || state == "running" {
                 HStack(spacing: 4) {
                     ProgressView().controlSize(.mini)
@@ -385,10 +334,8 @@ struct RunStateBadge: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(MatTheme.paperGreenText)
             } else if let state {
-                Label(TaskTexts.stateName(state), systemImage: TaskTexts.stateSymbol(state))
+                RunStateLabel(state: state)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(TaskTexts.stateColor(state))
-                    .labelStyle(.titleAndIcon)
                 if let started {
                     Text(started.formatted(.relative(presentation: .named)))
                         .font(.caption2)
@@ -403,30 +350,57 @@ struct RunStateBadge: View {
     }
 }
 
+/// The symbol and the word of a state. No `Label`: in the value of a row of a list iOS gives its symbol the place of a whole column.
+struct RunStateLabel: View {
+    let state: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: TaskTexts.stateSymbol(state))
+            Text(verbatim: TaskTexts.stateName(state))
+        }
+        .foregroundStyle(TaskTexts.stateColor(state))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A run of the history.
 struct RunRow: View {
     let run: TaskRun
+    var exportType: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        let isLarge = typeSize.isAccessibilitySize
+        let row = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        let line = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        row {
             Image(systemName: TaskTexts.stateSymbol(run.state))
                 .foregroundStyle(TaskTexts.stateColor(run.state))
-                .frame(width: 24)
+                .frame(minWidth: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: run.taskName ?? TaskTexts.runKind(run.kind))
                     .font(.headline)
                     .lineLimit(1)
-                Text(verbatim: [TaskTexts.runKind(run.kind), run.started?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                // a long kind is cut, the time never
+                line {
+                    Text(verbatim: TaskTexts.runKind(run.kind))
+                        .lineLimit(1)
+                    if let started = run.started {
+                        Text(verbatim: (isLarge ? "" : " · ") + Format.moment(started))
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 2) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: isLarge ? .leading : .trailing, spacing: 2) {
                 if run.isRunning {
                     ProgressView().controlSize(.mini)
-                } else if let items = run.itemsProcessed {
-                    Text("\(items) documents")
+                } else if let amount = TaskTexts.amount(run.itemsProcessed, kind: run.kind, exportType: exportType) {
+                    Text(verbatim: amount)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -436,7 +410,10 @@ struct RunRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .lineLimit(1)
+            .fixedSize()
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -453,6 +430,7 @@ private struct TaskStatusSection: View {
     let lastRun: TaskRunInfo?
     let nextRun: String?
     var inGroup: Named?
+    var exportType: String?
     let changed: () async -> Void
 
     var body: some View {
@@ -464,6 +442,7 @@ private struct TaskStatusSection: View {
                         await changed()
                     }
                 }))
+                .disabled(board.isActing)
                 .accessibilityIdentifier("taskEnabled")
             }
             if let inGroup {
@@ -477,8 +456,8 @@ private struct TaskStatusSection: View {
             LabeledContent("Last run") {
                 RunStateBadge(state: lastRun?.state, busy: busy, started: lastRun?.started)
             }
-            if let items = lastRun?.itemsProcessed, !busy {
-                LabeledContent("Documents of the last run", value: "\(items)")
+            if !busy, let amount = TaskTexts.amount(lastRun?.itemsProcessed, kind: kind.rawValue, exportType: exportType) {
+                LabeledContent("In the last run", value: amount)
             }
             if board.canWrite {
                 Button {
@@ -494,7 +473,8 @@ private struct TaskStatusSection: View {
                             .font(.headline)
                     }
                 }
-                .tint(busy ? .orange : MatTheme.paperGreenText)
+                .tint(busy ? MatTheme.warningText : MatTheme.paperGreenText)
+                .disabled(board.isActing)
                 .accessibilityIdentifier("runTask")
             }
         }
@@ -504,13 +484,14 @@ private struct TaskStatusSection: View {
 /// The latest runs of a task, each with its log.
 private struct RunsSection: View {
     let runs: [TaskRun]
+    var exportType: String?
 
     var body: some View {
         if !runs.isEmpty {
             Section {
                 ForEach(runs) { run in
                     NavigationLink(value: TaskRoute.run(run.id)) {
-                        RunRow(run: run)
+                        RunRow(run: run, exportType: exportType)
                     }
                 }
             } header: {
@@ -567,7 +548,7 @@ private struct TargetSection: View {
             if let correspondent { LabeledContent("Correspondent", value: correspondent.name) }
             if let type { LabeledContent("Document type", value: type.name) }
             if let project { LabeledContent("Project", value: project.name) }
-            if !tags.isEmpty { LabeledContent("Tags") { TagChips(tags: tags) } }
+            if !tags.isEmpty { LabeledContent("Tags") { TagChips(tags: tags, wraps: true) } }
             if skipInbox { Label("Straight into the archive, past the inbox", systemImage: "archivebox") }
             if isCommon { Label("Into the common area", systemImage: "person.2") }
         } header: {
@@ -580,28 +561,32 @@ struct ImportRuleView: View {
     let store: PaperStore
     let board: TaskBoard
     let id: Int64
-    @State private var rule: ImportRule?
-    @State private var runs: [TaskRun] = []
-    @State private var documents: ImportedDocuments?
-    @State private var error: String?
+    @State private var page: TaskPage<ImportRule>
     @State private var askReset = false
+
+    init(store: PaperStore, board: TaskBoard, id: Int64) {
+        self.store = store
+        self.board = board
+        self.id = id
+        _page = State(initialValue: TaskPage(store: store, id: id))
+    }
 
     var body: some View {
         List {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            if let error = page.error {
+                LoadFailure(message: error) { await page.load() }
             }
-            if let rule {
+            if let rule = page.item {
                 TaskStatusSection(board: board, kind: .import, id: id, enabled: rule.enabled, busy: rule.isBusy, cron: rule.cron, lastRun: rule.lastRun,
-                                  nextRun: rule.nextRun, inGroup: rule.group, changed: load)
+                                  nextRun: rule.nextRun, inGroup: rule.group, changed: page.load)
                 sourceSection(rule)
                 if rule.group == nil {
                     TargetSection(location: rule.storageLocation, owner: rule.owner, correspondent: rule.correspondent, type: rule.documentType,
                                   project: rule.project, tags: rule.tags ?? [], skipInbox: rule.skipInbox ?? false, isCommon: rule.isCommon ?? false)
                 }
                 Section {
-                    NavigationLink(value: TaskRoute.preview(id)) {
-                        Label("What would it pick up now?", systemImage: "eye")
+                    NavigationLink(value: TaskRoute.preview(id, hasSyncState: rule.hasSyncState == true)) {
+                        Label("What matches the rule?", systemImage: "eye")
                     }
                     .accessibilityIdentifier("previewRule")
                     if board.canWrite && rule.hasSyncState == true {
@@ -610,55 +595,36 @@ struct ImportRuleView: View {
                         } label: {
                             Label("Start over", systemImage: "arrow.counterclockwise")
                         }
-                        .disabled(rule.isBusy)
+                        .disabled(rule.isBusy || board.isActing)
                     }
-                    if let url = store.connection.webPage("System/ImportTasks") {
+                    if let url = store.connection.editPage(.import, id) {
                         Link(destination: url) {
                             Label("Edit in MatPaper", systemImage: "safari")
                         }
                     }
                 } footer: {
-                    Text("The dry run changes nothing. Mailboxes, shares and passwords are set up in MatPaper's browser.")
+                    Text("The dry run changes nothing. Mailboxes, shares and passwords are set up in MatPaper in the browser.")
                 }
-                RunsSection(runs: runs)
-                BroughtInSection(documents: documents)
-            } else if error == nil {
+                RunsSection(runs: page.runs)
+                BroughtInSection(documents: page.documents)
+            } else if page.error == nil {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
-        .navigationTitle(Text(verbatim: rule?.name ?? ""))
+        .navigationTitle(Text(verbatim: page.item?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
-        .task(id: rule?.isBusy) {
-            while rule?.isBusy == true && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled else { return }
-                await load()
-            }
-        }
-        .confirmationDialog(String(localized: "Start “\(rule?.name ?? "")” over?"), isPresented: $askReset, titleVisibility: .visible) {
+        .following(page)
+        .confirmationDialog(String(localized: "Start “\(page.item?.name ?? "")” over?"), isPresented: $askReset, titleVisibility: .visible) {
             Button("Start over", role: .destructive) {
                 Task {
                     await board.act { try await $0.resetTask(.import, id) }
-                    await load()
+                    await page.load()
                 }
             }
         } message: {
             Text("The rule forgets where it stopped and may bring documents deleted since once more.")
-        }
-    }
-
-    private func load() async {
-        guard let api = store.api else { return }
-        do {
-            rule = try await api.importRule(id)
-            runs = (try? await api.taskRuns(of: .import, id)) ?? []
-            documents = try? await api.importedDocuments(of: .import, id)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
         }
     }
 
@@ -680,7 +646,10 @@ struct ImportRuleView: View {
                 }
                 if let folder = mail.folder, rule.type == "imap" { LabeledContent("Mailbox folder", value: folder) }
                 if let from = mail.fromFilter, !from.isEmpty { LabeledContent("From contains", value: from) }
+                if let to = mail.toFilter, !to.isEmpty { LabeledContent("To contains", value: to) }
                 if let subject = mail.subjectFilter, !subject.isEmpty { LabeledContent("Subject contains", value: subject) }
+                if let pattern = mail.senderRegex, !pattern.isEmpty { LabeledContent("Pattern for the sender", value: pattern) }
+                if let pattern = mail.subjectRegex, !pattern.isEmpty { LabeledContent("Pattern for the subject", value: pattern) }
                 if let extensions = mail.attachmentExtensions, !extensions.isEmpty { LabeledContent("Attachments", value: extensions) }
                 if mail.onlyUnread == true {
                     Label("Only unread mails", systemImage: "envelope.circle")
@@ -688,7 +657,7 @@ struct ImportRuleView: View {
                 if mail.importBodyAsPdf == true {
                     Label("The mail itself as a PDF", systemImage: "doc.richtext")
                 }
-                LabeledContent("Afterwards", value: TaskTexts.afterwards(mail.postAction, target: mail.moveToFolder))
+                LabeledContent("Afterwards", value: TaskTexts.afterwards(mail, type: rule.type))
             }
             if let share = rule.smb {
                 if let connection = share.connection {
@@ -701,6 +670,8 @@ struct ImportRuleView: View {
                 if share.recursive == true { Label("With the folders below", systemImage: "folder.badge.plus") }
                 LabeledContent("Afterwards", value: TaskTexts.afterwards(share.postAction, target: share.moveToPath))
             }
+            if let period = TaskTexts.period(rule) { LabeledContent("Period", value: period) }
+            if let most = rule.maxPerRun, most > 0 { LabeledContent("At most per run", value: "\(most)") }
             if let count = rule.documentCount {
                 LabeledContent("Brought in", value: String(localized: "\(count) documents"))
             }
@@ -714,19 +685,23 @@ struct ImportGroupView: View {
     let store: PaperStore
     let board: TaskBoard
     let id: Int64
-    @State private var group: ImportGroup?
-    @State private var runs: [TaskRun] = []
-    @State private var documents: ImportedDocuments?
-    @State private var error: String?
+    @State private var page: TaskPage<ImportGroup>
+
+    init(store: PaperStore, board: TaskBoard, id: Int64) {
+        self.store = store
+        self.board = board
+        self.id = id
+        _page = State(initialValue: TaskPage(store: store, id: id))
+    }
 
     var body: some View {
         List {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            if let error = page.error {
+                LoadFailure(message: error) { await page.load() }
             }
-            if let group {
+            if let group = page.item {
                 TaskStatusSection(board: board, kind: .importGroup, id: id, enabled: group.enabled, busy: group.isBusy, cron: group.cron,
-                                  lastRun: group.lastRun, nextRun: group.nextRun, changed: load)
+                                  lastRun: group.lastRun, nextRun: group.nextRun, changed: page.load)
                 Section {
                     ForEach(group.rules ?? []) { rule in
                         NavigationLink(value: TaskRoute.rule(rule.id)) {
@@ -751,43 +726,24 @@ struct ImportGroupView: View {
                 }
                 TargetSection(location: group.storageLocation, owner: group.owner, project: group.project, tags: group.tags ?? [],
                               skipInbox: group.skipInbox ?? false, isCommon: group.isCommon ?? false)
-                if let url = store.connection.webPage("System/ImportGroups") {
+                if let url = store.connection.editPage(.importGroup, id) {
                     Section {
                         Link(destination: url) {
                             Label("Edit in MatPaper", systemImage: "safari")
                         }
                     }
                 }
-                RunsSection(runs: runs)
-                BroughtInSection(documents: documents)
-            } else if error == nil {
+                RunsSection(runs: page.runs)
+                BroughtInSection(documents: page.documents)
+            } else if page.error == nil {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
-        .navigationTitle(Text(verbatim: group?.name ?? ""))
+        .navigationTitle(Text(verbatim: page.item?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
-        .task(id: group?.isBusy) {
-            while group?.isBusy == true && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled else { return }
-                await load()
-            }
-        }
-    }
-
-    private func load() async {
-        guard let api = store.api else { return }
-        do {
-            group = try await api.importGroup(id)
-            runs = (try? await api.taskRuns(of: .importGroup, id)) ?? []
-            documents = try? await api.importedDocuments(of: .importGroup, id)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+        .following(page)
     }
 }
 
@@ -795,24 +751,29 @@ struct ExportTaskView: View {
     let store: PaperStore
     let board: TaskBoard
     let id: Int64
-    @State private var task: ExportTask?
-    @State private var runs: [TaskRun] = []
-    @State private var error: String?
+    @State private var page: TaskPage<ExportTask>
+
+    init(store: PaperStore, board: TaskBoard, id: Int64) {
+        self.store = store
+        self.board = board
+        self.id = id
+        _page = State(initialValue: TaskPage(store: store, id: id))
+    }
 
     var body: some View {
         List {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            if let error = page.error {
+                LoadFailure(message: error) { await page.load() }
             }
-            if let task {
+            if let task = page.item {
                 TaskStatusSection(board: board, kind: .export, id: id, enabled: task.enabled, busy: task.isBusy, cron: task.cron,
-                                  lastRun: task.lastRun, nextRun: task.nextRun, changed: load)
+                                  lastRun: task.lastRun, nextRun: task.nextRun, exportType: task.type, changed: page.load)
                 if let backup = task.backup {
                     Section {
-                        if let path = backup.targetPath { LabeledContent("Target folder", value: path) }
+                        if let (label, target) = TaskTexts.target(of: backup) { LabeledContent(label, value: target) }
                         LabeledContent("Settings", value: backup.includeConfig == true ? String(localized: "Yes") : String(localized: "No"))
                         LabeledContent("Documents", value: backup.includeDocuments == true ? String(localized: "Yes") : String(localized: "No"))
-                        if let retention = backup.retention { LabeledContent("Backups kept", value: "\(retention)") }
+                        if let kept = TaskTexts.kept(of: backup) { LabeledContent("Backups kept", value: "\(kept)") }
                     } header: {
                         Text("Backup")
                     }
@@ -825,7 +786,7 @@ struct ExportTaskView: View {
                         if let type = export.documentType { LabeledContent("Document type", value: type.name) }
                         if let project = export.project { LabeledContent("Project", value: project.name) }
                         if let owner = export.owner { LabeledContent("Owner", value: owner.name) }
-                        if let tags = export.tags, !tags.isEmpty { LabeledContent("Tags") { TagChips(tags: tags) } }
+                        if let tags = export.tags, !tags.isEmpty { LabeledContent("Tags") { TagChips(tags: tags, wraps: true) } }
                     } header: {
                         Text("Which documents")
                     }
@@ -836,47 +797,39 @@ struct ExportTaskView: View {
                         Text("Copied into")
                     }
                 }
-                if let url = store.connection.webPage("System/ExportTasks") {
+                if let url = store.connection.editPage(.export, id) {
                     Section {
                         Link(destination: url) {
                             Label("Edit in MatPaper", systemImage: "safari")
                         }
                     }
                 }
-                RunsSection(runs: runs)
-            } else if error == nil {
+                RunsSection(runs: page.runs, exportType: task.type)
+            } else if page.error == nil {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
-        .navigationTitle(Text(verbatim: task?.name ?? ""))
+        .navigationTitle(Text(verbatim: page.item?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
-        .task(id: task?.isBusy) {
-            while task?.isBusy == true && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled else { return }
-                await load()
-            }
-        }
+        .following(page)
     }
+}
 
-    private func load() async {
-        guard let api = store.api else { return }
-        do {
-            task = try await api.exportTask(id)
-            runs = (try? await api.taskRuns(of: .export, id)) ?? []
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+private extension View {
+    /// Loads the page of a task, and again while the task waits or runs.
+    func following<Item: PaperTask>(_ page: TaskPage<Item>) -> some View {
+        refreshable { await page.load() }
+            .task { await page.load() }
+            .task(id: page.item?.isBusy) { await page.follow() }
     }
 }
 
 /// A run with its log; a running one can be stopped.
 struct TaskRunView: View {
     let store: PaperStore
+    let board: TaskBoard
     let id: Int64
     @State private var run: TaskRun?
     @State private var error: String?
@@ -884,15 +837,14 @@ struct TaskRunView: View {
     var body: some View {
         List {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                LoadFailure(message: error) { await load() }
             }
             if let run {
                 Section {
                     LabeledContent("Task", value: run.taskName ?? "–")
                     LabeledContent("Kind", value: TaskTexts.runKind(run.kind))
-                    LabeledContent("State") {
-                        Label(TaskTexts.stateName(run.state), systemImage: TaskTexts.stateSymbol(run.state))
-                            .foregroundStyle(TaskTexts.stateColor(run.state))
+                    LabeledContent("Status") {
+                        RunStateLabel(state: run.state)
                     }
                     if let started = run.started {
                         LabeledContent("Started", value: started.formatted(date: .abbreviated, time: .standard))
@@ -900,18 +852,21 @@ struct TaskRunView: View {
                     if let seconds = run.durationSeconds {
                         LabeledContent("Duration", value: TaskTexts.duration(seconds))
                     }
-                    if let items = run.itemsProcessed {
-                        LabeledContent("Documents", value: "\(items)")
+                    if let amount = TaskTexts.amount(run.itemsProcessed, kind: run.kind) {
+                        LabeledContent("Processed", value: amount)
                     }
                     if run.isRunning && store.me?.canWrite == true {
                         Button(role: .destructive) {
                             Task {
-                                _ = try? await store.api?.cancelRun(id)
+                                await board.act { try await $0.cancelRun(id) }
                                 await load()
                             }
                         } label: {
                             Label("Stop", systemImage: "stop.fill")
+                                .foregroundStyle(MatTheme.errorText)
                         }
+                        .disabled(board.isActing)
+                        .accessibilityIdentifier("stopRun")
                     }
                 }
                 Section {
@@ -930,6 +885,7 @@ struct TaskRunView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
         .navigationTitle(Text(verbatim: run?.taskName ?? String(localized: "Run")))
         .navigationBarTitleDisplayMode(.inline)
@@ -945,32 +901,35 @@ struct TaskRunView: View {
     }
 
     private func load() async {
-        guard let api = store.api else { return }
         do {
+            guard let api = store.api else { throw MatProblem.signedOut }
             run = try await api.taskRun(id)
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            store.noticeSignOut(error)
+            // nil: the page was left
+            if let text = ErrorText.of(error) { self.error = text }
         }
     }
 }
 
-/// The dry run of a rule: what it would pick up now, nothing changed.
+/// The dry run of a rule: what matches it in its source, nothing changed.
 struct ImportPreviewView: View {
     let store: PaperStore
     let id: Int64
+    let hasSyncState: Bool
     @State private var preview: ImportPreview?
     @State private var error: String?
 
     var body: some View {
         List {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                LoadFailure(message: error) { await load() }
             }
             if let preview {
                 if !preview.ok {
                     Label(preview.error ?? String(localized: "The source cannot be read."), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(MatTheme.warningText)
                 } else {
                     Section {
                         ForEach(Array((preview.items ?? []).enumerated()), id: \.offset) { _, item in
@@ -987,7 +946,7 @@ struct ImportPreviewView: View {
                             }
                         }
                     } footer: {
-                        Text("\(preview.total ?? 0) of the newest \(preview.scanned ?? 0) would come in now.")
+                        if preview.items?.isEmpty == false { Text(verbatim: TaskTexts.previewNote(preview, hasSyncState: hasSyncState)) }
                     }
                 }
             } else if error == nil {
@@ -998,26 +957,33 @@ struct ImportPreviewView: View {
                 }
             }
         }
+        .matGroupedBackground()
         .matReadableWidth()
         .overlay {
-            if preview?.ok == true && (preview?.items ?? []).isEmpty {
-                ContentUnavailableView("Nothing new", systemImage: "checkmark.circle", description: Text("The rule would bring nothing in right now."))
+            if let preview, preview.ok, (preview.items ?? []).isEmpty {
+                ContentUnavailableView("Nothing found", systemImage: "magnifyingglass",
+                                       description: Text(verbatim: TaskTexts.previewNote(preview, hasSyncState: hasSyncState)))
             }
         }
         .navigationTitle(Text("Dry run"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            do {
-                guard let api = store.api else { return }
-                preview = try await api.previewImport(id)
-            } catch {
-                self.error = error.localizedDescription
-            }
+        .task { await load() }
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            guard let api = store.api else { throw MatProblem.signedOut }
+            preview = try await api.previewImport(id)
+        } catch {
+            store.noticeSignOut(error)
+            // nil: the page was left, the next visit asks again
+            self.error = ErrorText.of(error)
         }
     }
 }
 
-/// The words of MatPaper's tasks (ThixPaper's `MatPaperTexts`).
+/// The words of MatPaper's tasks (MatPaper Desktop's `MatPaperTexts`).
 enum TaskTexts {
     static func ruleType(_ type: String) -> String {
         switch type {
@@ -1061,6 +1027,15 @@ enum TaskTexts {
         }
     }
 
+    /// The history is empty for the filter chosen.
+    static func noRuns(_ state: String?) -> String {
+        switch state {
+        case "failed": return String(localized: "No failed runs")
+        case "running": return String(localized: "Nothing is running")
+        default: return String(localized: "Nothing has run yet")
+        }
+    }
+
     static func stateSymbol(_ state: String) -> String {
         switch state {
         case "success": return "checkmark.circle.fill"
@@ -1073,7 +1048,7 @@ enum TaskTexts {
     static func stateColor(_ state: String) -> Color {
         switch state {
         case "success": return MatTheme.paperGreenText
-        case "failed": return .red
+        case "failed": return MatTheme.errorText
         case "cancelled": return .secondary
         default: return MatTheme.paperGreenText
         }
@@ -1087,6 +1062,59 @@ enum TaskTexts {
             return String(localized: "Moved")
         default: return String(localized: "Left as it is")
         }
+    }
+
+    /// What happens to a mail after its attachments were taken. A POP3 mailbox can only delete it; and of one that is deleted nothing else matters.
+    static func afterwards(_ mail: MailSource, type: String) -> String {
+        guard type == "imap", mail.postAction != "delete" else { return afterwards(mail.postAction == "delete" ? "delete" : nil, target: nil) }
+        var parts: [String] = []
+        if mail.markSeen == true { parts.append(String(localized: "Marked as read")) }
+        if mail.flag == true { parts.append(String(localized: "Marked as important")) }
+        if parts.isEmpty || mail.postAction == "move" { parts.append(afterwards(mail.postAction, target: mail.moveToFolder)) }
+        return parts.joined(separator: ", ")
+    }
+
+    /// How far back a rule looks; nil: at everything there is.
+    static func period(_ rule: ImportRule) -> String? {
+        switch rule.lookbackMode {
+        case "days": return rule.lookbackDays.map { String(localized: "The last \($0) days") }
+        case "date": return rule.lookbackDate.flatMap(PaperDate.day).map { String(localized: "From \(Format.day($0))") }
+        default: return nil
+        }
+    }
+
+    /// What a run has worked on (`itemsProcessed`). A backup counts its one archive: that says nothing about the documents in it. The history calls everything
+    /// an export that goes out of MatPaper, so there it is only entries.
+    static func amount(_ items: Int?, kind: String, exportType: String? = nil) -> String? {
+        guard let items, exportType != "backup" else { return nil }
+        let isDocuments = kind == TaskKind.import.rawValue || kind == TaskKind.importGroup.rawValue || exportType != nil
+        return isDocuments ? String(localized: "\(items) documents") : String(localized: "\(items) entries")
+    }
+
+    /// Where a backup goes; nil when MatPaper does not say it.
+    static func target(of backup: ExportTask.Backup) -> (label: String, target: String)? {
+        if backup.toMatCloud == true { return (String(localized: "Target"), "MatCloud") }
+        guard let path = backup.targetPath, !path.isEmpty else { return nil }
+        return (String(localized: "Target folder"), path)
+    }
+
+    /// How many backups stay; MatCloud keeps ten at most.
+    static func kept(of backup: ExportTask.Backup) -> Int? {
+        backup.toMatCloud == true ? backup.retention.map { min(max($0, 1), 10) } : backup.retention
+    }
+
+    /// What a dry run says. It shows everything that matches, also what the rule has brought in long ago, and looks only at a part of a large source: it must
+    /// not promise what the next run brings, nor that there is nothing.
+    static func previewNote(_ preview: ImportPreview, hasSyncState: Bool) -> String {
+        let (total, scanned, isPart) = (preview.total ?? 0, preview.scanned ?? 0, preview.truncated == true)
+        guard total > 0 else {
+            return isPart ? String(localized: "Nothing matches among the \(scanned) checked; there are more that were not checked.")
+                : String(localized: "Nothing matches the rule.")
+        }
+        var note = [String(localized: "\(total) of \(scanned) checked match the rule.")]
+        if isPart { note.append(String(localized: "There are more that were not checked.")) }
+        if hasSyncState { note.append(String(localized: "What it has brought in already, it does not bring in again.")) }
+        return note.joined(separator: " ")
     }
 
     static func duration(_ seconds: Double) -> String {
