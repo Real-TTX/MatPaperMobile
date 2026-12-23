@@ -21,7 +21,10 @@ with a sidebar instead of the `TabView` (the pages are the tabs' views, each wit
 beside the page too), forms and lists of settings no wider than a page (`.matReadableWidth()` after a `Form`/`List`: `MatLayout.readableWidth` 680
 centred by `safeAreaPadding` – NOT `contentMargins`: on iPadOS 26 the page reaches under the floating sidebar, whose safe area swallowed the leading
 margin; the width measured is `size.width`, which already leaves the sidebar out), grids more columns of the phone's tile size (`MatLayout.columns`:
-4 → 8 upright, 11 across). A narrow window keeps exactly the phone's layout. Sheets are form sheets on the iPad by themselves. **Texts that name the
+4 → 8 upright, 11 across). A narrow window keeps exactly the phone's layout. Sheets are form sheets on the iPad by themselves.
+Every page pushed onto a stack beside the sidebar says `.matPushedPage()` (`ground: nil` where it
+stands on white): else iPadOS may lay it out as if the keyboard that was up last were still there, above all once the iPad was turned – it ended in the middle of the
+screen, white below (23.12.2026; not seen in the frames XCUITest gives, only in the picture). **Texts that name the
 iPhone** say "iPad" there: `node scripts/device-strings.mjs` writes for every key of a German table whose English text names the iPhone a variant per
 device into the stringsdicts of en.lproj and de.lproj (`NSStringDeviceSpecificRuleType`, between `<!-- device: begin/end -->`; format specifiers
 work; the folder "iPhone" of a phone's backup is kept) – the code keeps its one key; `check-strings.mjs` says when they are stale. A page that loads in

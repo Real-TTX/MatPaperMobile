@@ -19,7 +19,7 @@ packages:
   # MatKit by its tag (github.com/Real-TTX/MatKit); MATKIT_LOCAL=1 (scripts/build.sh) adds the checkout ../../MatKit as a local package, which overrides it
   MatKit:
     url: https://github.com/Real-TTX/MatKit
-    from: 0.3.1
+    from: 0.3.2
   # SMB2 in Swift (MIT): the libraries on a NAS (MatPaper Desktop's folders)
   SMBClient:
     url: https://github.com/kishikawakatsumi/SMBClient

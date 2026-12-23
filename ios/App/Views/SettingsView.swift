@@ -25,6 +25,7 @@ struct SettingsView: View {
                     ForEach(model.connections) { connection in
                         NavigationLink {
                             ConnectionView(connectionID: connection.id)
+                                .matPushedPage()
                         } label: {
                             ConnectionRow(connection: connection, state: model.state(of: connection.id),
                                           shown: connection.id == model.currentID && model.connections.count > 1)
@@ -87,7 +88,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    NavigationLink("About") { AboutView() }
+                    NavigationLink("About") { AboutView().matPushedPage() }
                         .accessibilityIdentifier("about")
                 }
             }

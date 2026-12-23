@@ -150,6 +150,7 @@ struct DocumentView: View {
                 }
                 NavigationLink {
                     RecognizedTextView(page: page, store: store)
+                        .matPushedPage(ground: nil)
                 } label: {
                     Label("Recognised text", systemImage: "text.alignleft")
                 }

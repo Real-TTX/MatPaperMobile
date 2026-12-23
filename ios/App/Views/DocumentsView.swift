@@ -107,9 +107,11 @@ struct DocumentsView: View {
             .navigationTitle(Text("Documents"))
             .navigationDestination(for: PaperDocument.self) { document in
                 DocumentView(document: document, store: store)
+                    .matPushedPage()
             }
             .navigationDestination(for: DocumentRef.self) { ref in
                 DocumentLoader(id: ref.id, store: store)
+                    .matPushedPage()
             }
             .searchable(text: $query.filter.text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Title, text or archive number"))
             .refreshable {

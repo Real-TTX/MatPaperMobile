@@ -134,9 +134,11 @@ struct InboxView: View {
             .navigationTitle(Text("Inbox"))
             .navigationDestination(for: PaperDocument.self) { document in
                 DocumentView(document: document, store: store)
+                    .matPushedPage()
             }
             .navigationDestination(for: InboxReviewRoute.self) { route in
                 InboxReviewView(store: store, start: store.inbox.first { $0.id == route.id } ?? store.inbox.first)
+                    .matPushedPage()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

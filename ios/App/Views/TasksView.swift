@@ -72,11 +72,13 @@ struct TasksView: View {
                     }
                 }
                 .actionError($board.actionError)
+                    .matPushedPage()
             }
             // of this page; around the stack nobody would say it on the iPad while one of the pages below is open
             .actionError($board.actionError)
             .navigationDestination(for: DocumentRef.self) { ref in
                 DocumentLoader(id: ref.id, store: store)
+                    .matPushedPage()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

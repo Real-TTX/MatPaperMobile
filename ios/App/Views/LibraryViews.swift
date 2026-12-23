@@ -125,6 +125,7 @@ struct LibraryDocumentsView: View {
             .navigationTitle(Text(verbatim: store.connection.name))
             .navigationDestination(for: PaperDocument.self) { document in
                 LibraryDocumentView(document: document, store: store)
+                    .matPushedPage()
             }
             .searchable(text: $filter.text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Title, text or archive number"))
             .refreshable { await store.refresh() }
@@ -226,6 +227,7 @@ struct LibraryInboxView: View {
             .navigationTitle(Text("Inbox"))
             .navigationDestination(for: PaperDocument.self) { document in
                 LibraryDocumentView(document: document, store: store)
+                    .matPushedPage()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -378,6 +380,7 @@ struct LibraryDocumentView: View {
                     }
                     .navigationTitle(Text("Recognised text"))
                     .navigationBarTitleDisplayMode(.inline)
+                        .matPushedPage(ground: nil)
                 } label: {
                     Label("Recognised text", systemImage: "text.alignleft")
                 }

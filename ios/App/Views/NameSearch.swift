@@ -165,6 +165,7 @@ struct BrowseBar: View {
                     ForEach(NameKind.allCases.filter { !$0.entries(names).isEmpty }, id: \.self) { kind in
                         NavigationLink {
                             NameBrowser(kind: kind, entries: kind.entries(names)) { named in filter.add(kind, named) }
+                                .matPushedPage()
                         } label: {
                             // no `Label`: in a list iOS puts its symbol into a column as wide as the ones of the rows
                             HStack(spacing: 5) {
@@ -296,6 +297,7 @@ struct DocumentResultsView: View {
             ForEach(query.items) { document in
                 NavigationLink {
                     DocumentView(document: document, store: store)
+                        .matPushedPage()
                 } label: {
                     DocumentRow(document: document, store: store)
                 }
@@ -355,6 +357,7 @@ struct LibraryResultsView: View {
             ForEach(documents) { document in
                 NavigationLink {
                     LibraryDocumentView(document: document, store: store)
+                        .matPushedPage()
                 } label: {
                     DocumentRow(document: document, store: store)
                 }
@@ -401,6 +404,7 @@ struct FilingLinks<Results: View>: View {
         ForEach(document.tagList) { tag in
             NavigationLink {
                 results(.only(.tag, tag), tag.name)
+                    .matPushedPage()
             } label: {
                 HStack {
                     Text("Tag")
@@ -419,6 +423,7 @@ struct FilingLinks<Results: View>: View {
     private func link(_ kind: NameKind, _ named: Named, label: String) -> some View {
         NavigationLink {
             results(.only(kind, named), named.name)
+                .matPushedPage()
         } label: {
             LabeledContent(label, value: named.name)
         }
