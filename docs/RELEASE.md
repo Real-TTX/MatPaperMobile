@@ -70,11 +70,21 @@ documents go only to the server or NAS the person connects, never to the maker),
 (`CA92.1`, the app group `1C8F.1`), the free space (`E174.1`), the time of a file in the container (`C617.1`). A new use of such an API goes in there,
 else App Store Connect warns or refuses.
 
-## Later: the App Store
+## The App Store
 
-- The privacy policy URL and the support URL: the pages on matthix.de above.
-- App Privacy in App Store Connect: "Data Not Collected" (as the manifests say); the age rating; the trader status of the EU (DSA).
-- Texts and screenshots in German and English (6.9" iPhone: the iPhone 18 Pro Max of `scripts/mac.sh screenshots`). The app is for iPhone and iPad
-  (`TARGETED_DEVICE_FAMILY` 1,2): the iPad needs screenshots of its own and is reviewed too – or the first release is for the iPhone alone.
-- **A demo for App Review**: the app does nothing without a server or a NAS. A MatPaper reachable from the internet with invented letters only (like the test
-  stack, `ios/scripts/test-token.mjs --seed`) and an account for the reviewers, with the steps of the device sign-in in the notes for the review.
+The texts, the pictures and the account for App Review stand in App Store Connect as a **draft** of version 1.0. Submitting is a step of its own, on the word of the owner.
+
+| | |
+|---|---|
+| `store/texts.mjs` | name, subtitle, promotional text, keywords, description, the headings of the pictures, the categories and the notes for App Review – German (primary) and English (UK). `node store/texts.mjs` checks Apple's limits and prints them. A change is made here first |
+| `store/render.mjs` | puts the headings above the raw pictures (Playwright's headless shell) |
+| `store/shots/<language>/` | the pictures as they are uploaded: `iphone63-*` (1206 × 2622) and `ipad13-*` (2752 × 2064); Apple fits them to the other devices |
+| `ios/scripts/store-shots.sh` | takes the raw pictures: `UITests/StoreScreenshotTests` against the demo server, on the Mac |
+| `Development/Tools/DemoServers` | the demo server `demo-matpaper.schmoldt.it` (invented data), its account for the reviewers, `shoot.sh` (pictures) and `asc-draft.sh` (enters the draft) |
+
+New pictures: in `DemoServers` `bash reset.sh matpaper <de|en>`, `bash shoot.sh matpaper <de|en>`, here `node store/render.mjs`, then `bash asc-draft.sh matpaper pictures`.
+
+- Privacy policy and support: pages of the maker, each language its own (`urls` in `store/texts.mjs`): `https://matthix.de/datenschutz#matpaper-app` and `https://matthix.de/app-support#matpaper`, in English `https://matthix.de/app-privacy#matpaper` and
+  `https://matthix.de/app-support-en#matpaper`.
+- Still to be answered by the owner before a submission: the age rating, App Privacy ("Data Not Collected", as the manifests say), the content rights, price and countries;
+  the trader status of the EU (DSA) holds for the whole account. And the build of the version has to be chosen.

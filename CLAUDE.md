@@ -341,7 +341,7 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   tour made "Bäckerei Sonnenschein GmbH", MatPaper enters it by itself (1.0.228) and suggests only the other name –; the Abschlagsplan gets the Stadtwerke by itself; a letter missing by its file name is uploaded again, so a changed letter is deleted on the test MatPaper and seeded anew) – and, for an administrator with `tasks`, two import rules ("Scanner Flur" on `/data/scanner`, "Rechnungen Postfach" switched off on an invented server) and the backup "Nachts sichern", each run once) and prints the key of a device sign-in – keep it in the scratchpad, never print or commit it.
   DEBUG hooks (`Shared/Account.swift`, `App/Scanner.swift`): `MATPAPER_SERVER` + `MATPAPER_TOKEN` = the connection `test-matpaper` (`MATPAPER_KEEP=1`
   saves it for the extensions; a start that names its connections leaves out those of the tests an earlier one kept), `MATPAPER_RESET=1` (nothing connected; a sign-in kept in memory), `MATPAPER_APPEARANCE=dark|light`,
-  `MATPAPER_FAKE_CAMERA=1` (the simulated camera of the scanner; `slow`: a page takes five seconds), `MATPAPER_FAKE_SCAN=1` (Scan gives two drawn pages
+  `MATPAPER_FAKE_CAMERA=1` (the simulated camera of the scanner; `slow`: a page takes five seconds; `MATPAPER_FAKE_PAGE=<file>`: it sees that page, for the pictures of the App Store), `MATPAPER_FAKE_SCAN=1` (Scan gives two drawn pages
   without the camera), `MATPAPER_NO_BROWSER=1` (the sign-in opens no page),
   `MATPAPER_DRAFTS=clear` (nothing left behind of an earlier run: every tour starts so), `MATPAPER_WIDGET_GALLERY=1`. `test` hands them to the unit tests: `LiveMatPaperTests`
   (the store, search, thumbnail, file; a scan uploaded, filed with
