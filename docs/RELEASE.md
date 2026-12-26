@@ -88,3 +88,4 @@ New pictures: in `DemoServers` `bash reset.sh matpaper <de|en>`, `bash shoot.sh 
   `https://matthix.de/app-support-en#matpaper`.
 - Still to be answered by the owner before a submission: the age rating, App Privacy ("Data Not Collected", as the manifests say), the content rights, price and countries;
   the trader status of the EU (DSA) holds for the whole account. And the build of the version has to be chosen.
+- The version of the build (`MARKETING_VERSION`) is the one of the draft: 1.0 since 26.12.2026. Apple wants both to be the same.
