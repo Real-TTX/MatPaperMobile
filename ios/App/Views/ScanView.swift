@@ -590,7 +590,7 @@ struct UploadSheet: View {
         error = nil
         let connectionID = connectionID
         let title = takesTitle && isSingle ? title : nil
-        let recipient = ConnectionFeatures.recipients(connectionID).first { $0.id == recipient }
+        let recipient = ConnectionFeatures.recipients(connectionID).first { $0.id == self.recipient }
         Task {
             defer {
                 saving = false
