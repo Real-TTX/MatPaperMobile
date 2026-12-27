@@ -25,9 +25,8 @@ struct DocumentView: View {
     @State private var preparing = false
     @State private var editing: FilingEditor.Mode?
     @State private var sharing: Sharing?
+    /// In the middle of the page, whatever button asked it (user 11.12.2026: it came at the top of the page).
     @State private var asking: Question?
-    /// A question of a delete button: shown at that button (user 11.12.2026: the question came at the top of the page).
-    @State private var askingHere: Question?
     @State private var error: String?
     @State private var busy = false
 
@@ -158,6 +157,7 @@ struct DocumentView: View {
         })
         .navigationTitle(Text(verbatim: document.title))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .toolbar {
             if let flow {
                 ToolbarItem(placement: .principal) {
@@ -188,9 +188,6 @@ struct DocumentView: View {
                     .accessibilityIdentifier("reviewNext")
                     menu
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    reviewBar(flow)
-                }
             } else {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if canFile && document.deleted != true {
@@ -202,6 +199,9 @@ struct DocumentView: View {
             }
         }
         .toolbar(flow == nil ? .automatic : .hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let flow, canFile || canDelete { reviewBar(flow) }
+        }
         .onAppear { page.isOpen = true }
         .onDisappear { page.isOpen = false }
         .refreshable { await page.reload() }
@@ -224,15 +224,14 @@ struct DocumentView: View {
             }
             .accessibilityHidden(true)
         }
-        .confirmationDialog(questionTitle(asking), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                            titleVisibility: .visible) {
+        .alert(questionTitle(asking), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             questionActions(asking)
+            Button("Cancel", role: .cancel) {}
         } message: {
             questionMessage(asking)
         }
     }
 
-    /// The buttons of a question (the page's, or the one at the button that asked it – iOS 26 shows it beside its source).
     @ViewBuilder
     private func questionActions(_ question: Question?) -> some View {
         switch question {
@@ -290,11 +289,6 @@ struct DocumentView: View {
     /// The page closes: pushed it goes back, in the split view of the iPad the list's choice is cleared.
     private func close() {
         if let closeDocument { closeDocument() } else { dismiss() }
-    }
-
-    private var askedHere: AskedHere {
-        AskedHere(question: $askingHere, title: questionTitle(askingHere), actions: AnyView(questionActions(askingHere)),
-                  message: AnyView(questionMessage(askingHere)))
     }
 
     /// "Delete and block" without the question (the long press of its button, or its question answered).
@@ -408,24 +402,34 @@ struct DocumentView: View {
         }
     }
 
-    /// The decisions of the review, in reach of the thumb: delete and block · ignore · edit · confirm.
-    @ViewBuilder
+    /// The decisions of the review, in reach of the thumb: delete and block · ignore · edit · confirm. A bar of its own: the one of iOS 26 has no ground – the
+    /// suggestions showed between the buttons –, and with all four it put "Übernehmen" away into a "…" (26.12.2026).
     private func reviewBar(_ flow: InboxFlow) -> some View {
+        HStack(spacing: 8) {
+            decisions(flow)
+        }
+        .labelStyle(.iconOnly)
+        .font(.title3)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // as iOS's own bars, which do not grow at all
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(Color(.systemGroupedBackground))
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    @ViewBuilder
+    private func decisions(_ flow: InboxFlow) -> some View {
         // a tap asks, a long press does it at once
         if canDelete && canBlock {
-            HoldButton(role: .destructive, holdName: String(localized: "Delete and block now"), tap: { askingHere = .block }, hold: deleteAndBlockNow) {
+            HoldButton(role: .destructive, holdName: String(localized: "Delete and block now"), tap: { asking = .block }, hold: deleteAndBlockNow) {
                 Label("Delete and block", systemImage: "hand.raised.slash")
             }
-            .labelStyle(.iconOnly)
             .accessibilityIdentifier("block")
-            .modifier(askedHere)
         } else if canDelete {
-            HoldButton(role: .destructive, holdName: DeleteText.now(document), tap: { askingHere = .delete }, hold: deleteNow) {
+            HoldButton(role: .destructive, holdName: DeleteText.now(document), tap: { asking = .delete }, hold: deleteNow) {
                 Label("Delete", systemImage: "trash")
             }
-            .labelStyle(.iconOnly)
             .accessibilityIdentifier("delete")
-            .modifier(askedHere)
         }
         if canFile && me?.hasInbox == true && document.mayBeIgnored {
             Button {
@@ -435,15 +439,17 @@ struct DocumentView: View {
                 }
             } label: {
                 Label("Ignore", systemImage: "eye.slash")
+                    .chipTarget()
             }
             .accessibilityIdentifier("ignore")
         }
-        Spacer()
+        Spacer(minLength: 0)
         if canFile {
             Button {
                 editing = .confirm
             } label: {
                 Label("Edit", systemImage: "pencil")
+                    .chipTarget()
             }
             .disabled(document.isReading)
             .accessibilityIdentifier("confirm")
@@ -453,15 +459,17 @@ struct DocumentView: View {
                     flow.done(.confirmed(filed))
                 }
             } label: {
-                // the text too: the bar of iOS 26 shows only the symbol of a Label
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark")
                     Text("Confirm")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .font(.headline)
-                .padding(.horizontal, 6)
+                .frame(minHeight: 30)
             }
             .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
             .tint(MatTheme.paperGreen)
             .disabled(document.isReading || busy)
             .accessibilityIdentifier("confirmNow")
@@ -501,13 +509,12 @@ struct DocumentView: View {
                     }
                 }
                 if canDelete && canBlock {
-                    HoldButton(role: .destructive, holdName: String(localized: "Delete and block now"), tap: { askingHere = .block },
+                    HoldButton(role: .destructive, holdName: String(localized: "Delete and block now"), tap: { asking = .block },
                                hold: deleteAndBlockNow) {
                         Label("Delete and block", systemImage: "hand.raised.slash")
                             .foregroundStyle(MatTheme.errorText)
                     }
                     .accessibilityIdentifier("block")
-                    .modifier(askedHere)
                 }
             }
         } header: {
@@ -814,6 +821,7 @@ struct RecognizedTextView: View {
         }
         .navigationTitle(Text("Recognised text"))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar(Color(.systemBackground))
         .task(id: page.document.processing) {
             await load()
             // the page of the document lies below this one and asks no more
@@ -934,22 +942,5 @@ extension EnvironmentValues {
     var closeDocument: (() -> Void)? {
         get { self[CloseDocumentKey.self] }
         set { self[CloseDocumentKey.self] = newValue }
-    }
-}
-
-/// The question of a delete button at that button.
-private struct AskedHere: ViewModifier {
-    @Binding var question: DocumentView.Question?
-    let title: String
-    let actions: AnyView
-    let message: AnyView
-
-    func body(content: Content) -> some View {
-        content.confirmationDialog(title, isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
-                                   titleVisibility: .visible) {
-            actions
-        } message: {
-            message
-        }
     }
 }

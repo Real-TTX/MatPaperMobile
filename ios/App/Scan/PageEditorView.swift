@@ -8,6 +8,7 @@ struct PageEditorView: View {
     let page: ScanPage
     let onDone: (ScanPage.Settings) async -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var original: UIImage?
     @State private var unreadable = false
     @State private var edit: PageEdit
@@ -44,8 +45,7 @@ struct PageEditorView: View {
                 original = await Task.detached(priority: .userInitiated) { try? page.picture() }.value
                 unreadable = original == nil
             }
-            .navigationTitle(Text("Edit the page"))
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(Text("Edit the page"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -94,13 +94,14 @@ struct PageEditorView: View {
 
             Picker("Look", selection: $edit.filter) {
                 ForEach(PageFilter.allCases, id: \.self) { filter in
-                    Text(filter.title).tag(filter)
+                    Text(filter.shortTitle).accessibilityLabel(Text(filter.title)).tag(filter)
                 }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("pageFilter")
 
-            HStack(spacing: 10) {
+            // beside one another, large letters would leave three of each word
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 3 : 5), spacing: 10) {
                 // the short words below the symbols say too little without the picture
                 tool("rotate.left", String(localized: "Turn left")) { edit.turn(-1) }
                     .accessibilityLabel(Text("Turn to the left"))

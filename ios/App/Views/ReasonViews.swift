@@ -100,6 +100,31 @@ extension ReasonedFact where Value == Text {
     }
 }
 
+/// A menu of names, the one chosen as its title. iOS's own picker measures a name that wraps wrongly: with large letters the row had no room left above and below
+/// the recipient, and the storage location was cut off in the middle.
+struct NameMenu<Value: Hashable, Choices: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let label: Text
+    let name: String
+    @Binding var selection: Value
+    @ViewBuilder let choices: Choices
+
+    var body: some View {
+        Menu {
+            Picker(selection: $selection) { choices } label: { label }
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: name)
+                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                Image(systemName: "chevron.up.chevron.down")
+                    .imageScale(.small)
+            }
+        }
+        .accessibilityLabel(label)
+        .accessibilityValue(Text(verbatim: name))
+    }
+}
+
 /// For whom a document is: one of the companies or persons of the archive. They are few, so a menu is enough; they are made in the browser.
 struct RecipientPicker: View {
     let entries: [Named]
@@ -115,16 +140,12 @@ struct RecipientPicker: View {
         LabeledContent {
             HStack(spacing: 6) {
                 if isSending { ProgressView() }
-                Picker(selection: $selection) {
+                NameMenu(label: Text("Recipient"), name: Self.choices(entries, current).first { $0.id == selection }?.name ?? none, selection: $selection) {
                     Text(verbatim: none).tag(Int64?.none)
                     ForEach(Self.choices(entries, current)) { recipient in
                         Text(verbatim: recipient.name).tag(Optional(recipient.id))
                     }
-                } label: {
-                    Text("Recipient")
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
                 .disabled(isSending)
                 .accessibilityIdentifier("recipient")
             }

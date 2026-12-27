@@ -105,6 +105,7 @@ struct DocumentsView: View {
                 }
             }
             .navigationTitle(Text("Documents"))
+            .pageBar()
             .navigationDestination(for: PaperDocument.self) { document in
                 DocumentView(document: document, store: store)
                     .matPushedPage()
@@ -113,7 +114,7 @@ struct DocumentsView: View {
                 DocumentLoader(id: ref.id, store: store)
                     .matPushedPage()
             }
-            .searchable(text: $query.filter.text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Title, text or archive number"))
+            .pageSearch(text: $query.filter.text, prompt: Text("Title, text or archive number"))
             .refreshable {
                 await store.refresh()
                 await query.reload()
@@ -381,6 +382,7 @@ struct FilterSheet: View {
                     } label: {
                         LabeledContent("Correspondents", value: draft.correspondents.map(\.name).joined(separator: ", "))
                     }
+                    .accessibilityIdentifier("filterCorrespondents")
                     if !names.recipients.isEmpty || !draft.recipients.isEmpty || draft.withoutRecipient {
                         NavigationLink {
                             NamePicker(title: String(localized: "Recipients"), entries: names.recipients, selection: chosen(\.recipients), multiple: true,
@@ -446,6 +448,7 @@ struct FilterSheet: View {
             .matReadableWidth()
             .navigationTitle(Text("Filter"))
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -557,6 +560,7 @@ struct NamePicker: View {
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search"))
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
     }
 
     private var filtered: [NameEntry] {
