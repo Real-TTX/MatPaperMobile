@@ -12,7 +12,21 @@ export const common = {
 
 What to try: "Inbox" has three letters that wait to be checked. "Scan" opens the camera, finds a sheet of paper, takes the page by itself and sends it into the inbox. "Documents" has the search and the filters.
 
-The demo server is ours, holds invented data only and cannot be reached from there to anything else. The camera is used only to scan documents and to read the archive number on a paper; a scan goes to the connected server or NAS and nowhere else. The local network is used only when somebody connects a server or a NAS at home.`,
+The demo server is ours, holds invented data only and cannot be reached from there to anything else. The camera is used only to scan documents and to read the archive number on a paper; a scan goes to the connected server or NAS and nowhere else. The local network is used only when somebody connects a server or a NAS at home.
+
+ABOUT THE APP (the questions of guideline 2.1)
+
+Purpose and audience: for people, families and small companies who keep their letters and invoices in an archive of their own instead of in folders or in a cloud. The app scans a letter, helps to file it and finds it again.
+
+Account: none can be made in the app. An account on a MatPaper server is given by the person who runs that server.
+
+External services: none of ours. The app talks only to the MatPaper server or the NAS the person connects. The sheet of paper is found on the device (Apple Vision), the text is recognised by that server. A person who runs a server may connect an AI service of their own there that suggests a correspondent; the demo server has none. No payment, no advertising, no analytics.
+
+Regions: the same functions in all countries; English and German.
+
+Regulated industry, protected material: none.
+
+In-app purchases: none. The app is free.`,
 };
 
 export const texts = {
