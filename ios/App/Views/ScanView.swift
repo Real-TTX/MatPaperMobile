@@ -146,6 +146,7 @@ struct ScanView: View {
             }
             .matReadableWidth()
             .navigationTitle(Text("Scan"))
+            .pageBar()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ConnectionSwitcher()
@@ -423,7 +424,7 @@ struct UploadSheet: View {
                 if let draft {
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 12) {
+                            HStack(spacing: 10) {
                                 ForEach(Array(draft.pages.enumerated()), id: \.element.id) { index, page in
                                     pageTile(page, index: index, of: draft)
                                 }
@@ -434,7 +435,7 @@ struct UploadSheet: View {
                                         Image(systemName: "plus.viewfinder").font(.title2)
                                         Text("More pages").font(.caption)
                                     }
-                                    .frame(width: 96, height: 150)
+                                    .frame(width: 90, height: 150)
                                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
                                 }
                                 .buttonStyle(.plain)
@@ -479,24 +480,29 @@ struct UploadSheet: View {
 
                 if model.connections.count > 1 {
                     Section {
-                        Picker("Library", selection: $connectionID) {
-                            ForEach(model.connections) { connection in
-                                Text(verbatim: connection.name).tag(connection.id)
+                        LabeledContent {
+                            NameMenu(label: Text("Library"), name: model.connections.first { $0.id == connectionID }?.name ?? "–", selection: $connectionID) {
+                                ForEach(model.connections) { connection in
+                                    Text(verbatim: connection.name).tag(connection.id)
+                                }
                             }
+                        } label: {
+                            Text("Library")
                         }
                     }
                 }
             }
             .matReadableWidth()
-            .navigationTitle(Text("Into the inbox"))
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(Text("Into the inbox"))
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         if draft == nil { dismiss() } else { asking = true }
                     }
                     .disabled(saving)
-                    .confirmationDialog(Text("Discard the scan?"), isPresented: $asking, titleVisibility: .visible) {
+                    // no popover at the button: with large letters it cut off its own answer on the iPad
+                    .alert(Text("Discard the scan?"), isPresented: $asking) {
                         Button("Discard \(draft?.pages.count ?? 0) pages", role: .destructive) {
                             draft?.discard()
                             dismiss()
@@ -683,7 +689,7 @@ struct DraftRow: View {
             .tint(.red)
             .accessibilityLabel(Text("Discard"))
             .accessibilityIdentifier("discardScan")
-            .confirmationDialog(Text("Discard the scan?"), isPresented: $asking, titleVisibility: .visible) {
+            .alert(Text("Discard the scan?"), isPresented: $asking) {
                 Button("Discard \(draft.pages.count) pages", role: .destructive) { ScanDrafts.shared.discard(draft) }
                 Button("Cancel", role: .cancel) {}
             }
@@ -704,6 +710,7 @@ extension ScanDraft {
 /// and with its connection gone it can go through another one or leave the app as a file.
 struct OutboxRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: OutboxItem
     let progress: Double?
     @State private var asking = false
@@ -728,12 +735,12 @@ struct OutboxRow: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 Text(verbatim: detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     // the reason of a refusal as a whole: it says what to do
-                    .lineLimit(item.state == .failed || item.needsSignIn ? nil : 2)
+                    .lineLimit(item.state == .failed || item.needsSignIn || typeSize.isAccessibilitySize ? nil : 2)
                 if item.state == .uploading, let progress {
                     ProgressView(value: progress)
                 }
@@ -797,7 +804,7 @@ struct OutboxRow: View {
                 Button(role: .destructive) { asking = true } label: { Label("Delete", systemImage: "trash") }.tint(.red)
             }
         }
-        .confirmationDialog(question, isPresented: $asking, titleVisibility: .visible) {
+        .alert(question, isPresented: $asking) {
             Button("Delete", role: .destructive) { UploadService.shared.cancel(item.id) }
             Button("Cancel", role: .cancel) {}
         }

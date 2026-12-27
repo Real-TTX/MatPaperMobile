@@ -135,7 +135,8 @@ enum FakeScan {
         for root in [PaperShelf.root, LibraryShelf.root] { try? FileManager.default.removeItem(at: root) }
     }
 
-    static let images: [UIImage] = [
+    /// `MATPAPER_FAKE_PAGE=<file>`: the simulated camera sees this page instead of the drawn ones (the pictures of the App Store).
+    static let images: [UIImage] = ProcessInfo.processInfo.environment["MATPAPER_FAKE_PAGE"].flatMap { UIImage(contentsOfFile: $0) }.map { [$0] } ?? [
         ["Gartenbau Grünfink", "Rechnung 2026-311", "Heckenschnitt und Grünabfuhr", "Rechnungsbetrag 245,00 €"],
         ["Seite 2", "Zahlbar innerhalb von 14 Tagen", "Vielen Dank für Ihren Auftrag"],
     ].map(page)

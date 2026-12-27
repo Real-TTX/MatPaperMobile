@@ -11,6 +11,7 @@ final class StatesTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        _ = XCUIApplication.noWaitForCrashReports // also of a test that is left out
         paper = try SmallPaper()
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
     }
@@ -44,7 +45,7 @@ final class StatesTests: XCTestCase {
         app.launchEnvironment["MATPAPER_APPEARANCE"] = dark ? "dark" : "light"
         app.launchEnvironment["MATPAPER_DRAFTS"] = "clear"
         app.launchEnvironment["MATPAPER_SHELF"] = "clear"
-        app.launch()
+        app.launch(for: self)
         return app
     }
 
@@ -87,7 +88,6 @@ final class StatesTests: XCTestCase {
         sleep(1)
         shot("b2-history-large")
         guard isPad else { return }
-        app.terminate()
 
         // the largest size of all: the sidebar comes in by its button
         app = launch(size: "AccessibilityXXXL")
@@ -244,7 +244,7 @@ final class StatesTests: XCTestCase {
         app.buttons["removeConnection"].tap()
         sleep(1)
         shot("e3-disconnect-question")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap() // beside it
+        app.alerts.buttons["Abbrechen"].firstMatch.tap()
         sleep(1)
         back(app, "Zuhause")
         XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 5))
@@ -272,7 +272,6 @@ final class StatesTests: XCTestCase {
         paper.failing = []
         app.buttons["tryAgain"].tap()
         XCTAssertTrue(item(app, "inboxDocument").waitForExistence(timeout: 20), "it goes on")
-        app.terminate()
 
         app = launch(library: true)
         XCTAssertTrue(app.buttons["tryAgain"].waitForExistence(timeout: 60))
@@ -288,7 +287,6 @@ final class StatesTests: XCTestCase {
         app.buttons["scan"].tap()
         XCTAssertTrue(app.buttons["openCameraSettings"].waitForExistence(timeout: 10))
         shot("g1-camera-denied")
-        app.terminate()
         app = launch(library: true, camera: "interrupted")
         open(app, "Scannen", "scan")
         app.buttons["scan"].tap()
@@ -358,7 +356,7 @@ final class StatesTests: XCTestCase {
         let delete = app.buttons["swipeDelete"].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.tap()
-        let button = app.buttons[answer].firstMatch
+        let button = app.alerts.buttons[answer].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), answer)
         button.tap()
     }
@@ -398,7 +396,7 @@ final class StatesTests: XCTestCase {
     /// By the menu of the page, with this answer to its question.
     private func delete(_ app: XCUIApplication, _ answer: String) {
         more(app, "delete").tap()
-        let button = app.buttons[answer].firstMatch
+        let button = app.alerts.buttons[answer].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), answer)
         button.tap()
     }

@@ -51,6 +51,7 @@ struct SignInView: View {
             .matReadableWidth()
             .navigationTitle(Text("Connect server"))
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

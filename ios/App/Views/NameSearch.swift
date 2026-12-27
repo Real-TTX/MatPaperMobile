@@ -252,6 +252,7 @@ struct NameBrowser: View {
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search"))
         .navigationTitle(Text(verbatim: kind.title))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -329,6 +330,7 @@ struct DocumentResultsView: View {
         }
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar(Color(.systemBackground))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -383,6 +385,7 @@ struct LibraryResultsView: View {
         }
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar(Color(.systemBackground))
     }
 }
 

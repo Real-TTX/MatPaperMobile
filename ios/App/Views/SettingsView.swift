@@ -94,6 +94,7 @@ struct SettingsView: View {
             }
             .matReadableWidth()
             .navigationTitle(Text("Settings"))
+            .pageBar()
             .sheet(isPresented: $adding) {
                 SignInView(server: nil) { adding = false }
             }
@@ -271,6 +272,7 @@ struct ConnectionView: View {
         .matReadableWidth()
         .navigationTitle(Text(verbatim: connection?.name ?? "MatPaper"))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .task { if state.isWorthAsking { await model.refresh(connectionID) } }
         .onChange(of: newPassword) { _, text in
             // the message is about the one before
@@ -282,7 +284,7 @@ struct ConnectionView: View {
         .onDisappear { if name != connection?.name { model.rename(connectionID, to: name) } }
         .sheet(item: $sharing) { ActivityView(items: $0.urls) }
         .actionError($error)
-        .confirmationDialog(Text("Disconnect “\(connection?.name ?? "")”?"), isPresented: $removing, titleVisibility: .visible) {
+        .alert(Text("Disconnect “\(connection?.name ?? "")”?"), isPresented: $removing) {
             if UploadQueue.shared.openCount(for: connectionID) > 0 {
                 Button("Share the scans first", action: shareWaiting)
             }
@@ -290,6 +292,7 @@ struct ConnectionView: View {
                 model.remove(connectionID)
                 dismiss()
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text(verbatim: DisconnectText.question(isNAS: connection?.isNAS == true, waiting: UploadQueue.shared.openCount(for: connectionID)))
         }

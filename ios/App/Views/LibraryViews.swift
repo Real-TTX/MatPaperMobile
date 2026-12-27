@@ -123,11 +123,12 @@ struct LibraryDocumentsView: View {
                 }
             }
             .navigationTitle(Text(verbatim: store.connection.name))
+            .pageBar()
             .navigationDestination(for: PaperDocument.self) { document in
                 LibraryDocumentView(document: document, store: store)
                     .matPushedPage()
             }
-            .searchable(text: $filter.text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Title, text or archive number"))
+            .pageSearch(text: $filter.text, prompt: Text("Title, text or archive number"))
             .refreshable { await store.refresh() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -225,6 +226,7 @@ struct LibraryInboxView: View {
                 }
             }
             .navigationTitle(Text("Inbox"))
+            .pageBar()
             .navigationDestination(for: PaperDocument.self) { document in
                 LibraryDocumentView(document: document, store: store)
                     .matPushedPage()
@@ -247,9 +249,8 @@ extension View {
                                then: @escaping () -> Void = {}) -> some View {
         let title = blocking.wrappedValue.map { String(localized: "Delete and block “\($0.title)”?") }
             ?? String(localized: "Delete “\(deleting.wrappedValue?.title ?? "")”?")
-        return confirmationDialog(title, isPresented: Binding(get: { deleting.wrappedValue != nil || blocking.wrappedValue != nil },
-                                                              set: { if !$0 { deleting.wrappedValue = nil; blocking.wrappedValue = nil } }),
-                                  titleVisibility: .visible) {
+        return alert(title, isPresented: Binding(get: { deleting.wrappedValue != nil || blocking.wrappedValue != nil },
+                                                 set: { if !$0 { deleting.wrappedValue = nil; blocking.wrappedValue = nil } })) {
             let document = blocking.wrappedValue ?? deleting.wrappedValue
             let blocks = blocking.wrappedValue != nil
             if let document {
@@ -259,6 +260,7 @@ extension View {
                 Button("Delete and block", role: .destructive) { LibraryDelete.run(store, document, block: true, error: error, then: then) }
                     .accessibilityIdentifier("confirmBlock")
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("It goes into the trash of the library. “Delete and block” also keeps a scan or an import from bringing the same file in again.")
         }
@@ -380,6 +382,7 @@ struct LibraryDocumentView: View {
                     }
                     .navigationTitle(Text("Recognised text"))
                     .navigationBarTitleDisplayMode(.inline)
+                    .solidBar(Color(.systemBackground))
                         .matPushedPage(ground: nil)
                 } label: {
                     Label("Recognised text", systemImage: "text.alignleft")
@@ -413,6 +416,7 @@ struct LibraryDocumentView: View {
         }
         .navigationTitle(Text(verbatim: document.title))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: share) {
@@ -620,8 +624,8 @@ struct LibrarySetupView: View {
             .matReadableWidth()
             // another NAS or another account: what was found belongs to the one before
             .onChange(of: [host, user, password]) { startOver() }
-            .navigationTitle(Text("Connect NAS"))
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(Text("Connect NAS"))
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { onDone() }
