@@ -15,6 +15,7 @@ final class RecipientScreenshotTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        _ = XCUIApplication.noWaitForCrashReports // also of a test that is left out
         let needed = name.contains("Library") ? "MATPAPER_NAS_HOST" : "MATPAPER_TOKEN"
         try XCTSkipIf((environment[needed] ?? "").isEmpty, "nothing to show: \(needed)")
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
@@ -36,7 +37,7 @@ final class RecipientScreenshotTests: XCTestCase {
         if library { app.launchEnvironment["MATPAPER_NAS_SHOW"] = "1" }
         for (name, value) in ["APPEARANCE": look, "FAKE_SCAN": "1", "DRAFTS": "clear", "SHELF": "clear"] { app.launchEnvironment["MATPAPER_" + name] = value }
         suffix = look == "dark" ? "-dark" : ""
-        app.launch()
+        app.launch(for: self)
         XCTAssertTrue(item("document").waitForExistence(timeout: 30))
         sleep(2)
     }

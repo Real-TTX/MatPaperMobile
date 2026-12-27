@@ -49,5 +49,6 @@ struct AboutView: View {
         .matReadableWidth()
         .navigationTitle(Text("About"))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
     }
 }

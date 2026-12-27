@@ -47,27 +47,10 @@ struct LabelResultCard: View {
 
             content
 
-            HStack(spacing: 10) {
-                Button(action: again) {
-                    Label("Scan again", systemImage: "arrow.counterclockwise")
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("labelAgain")
-                if let action = primary {
-                    Button(action: action.run) {
-                        Text(action.title)
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(MatTheme.paperGreen)
-                    .accessibilityIdentifier("labelPrimary")
-                }
+            // with large letters one below the other: beside one another their words were cut off
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { choices(beside: primary != nil) }
+                VStack(spacing: 10) { choices(beside: false) }
             }
         }
         .padding(16)
@@ -75,6 +58,32 @@ struct LabelResultCard: View {
         .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("labelResult")
+    }
+
+    /// Beside one another the first has the width of its words and the other one the rest: halves cut the longer words off.
+    @ViewBuilder
+    private func choices(beside: Bool) -> some View {
+        Button(action: again) {
+            Label("Scan again", systemImage: "arrow.counterclockwise")
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: beside ? nil : .infinity, minHeight: 34)
+        }
+        .buttonStyle(.bordered)
+        .fixedSize(horizontal: beside, vertical: false)
+        .accessibilityIdentifier("labelAgain")
+        if let action = primary {
+            Button(action: action.run) {
+                Text(action.title)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(MatTheme.paperGreen)
+            .accessibilityIdentifier("labelPrimary")
+        }
     }
 
     @ViewBuilder
@@ -103,7 +112,7 @@ struct LabelResultCard: View {
                             Text(verbatim: line)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                                .lineLimit(2)
                         }
                     }
                 }

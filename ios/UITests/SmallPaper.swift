@@ -8,6 +8,8 @@ final class SmallPaper: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "smallpaper")
     private let lock = NSLock()
+    /// What a test wants answered besides or otherwise: JSON by its path (`tasks/exports/1`), a list by `documents?pending`, with the method `POST documents`.
+    private let more: [String: String]
     private var refused: [String] = []
     private var asked: [String] = []
     private var allows = false
@@ -42,7 +44,8 @@ final class SmallPaper: @unchecked Sendable {
 
     var address: String { "http://127.0.0.1:\(listener.port?.rawValue ?? 0)" }
 
-    init() throws {
+    init(more: [String: String] = [:]) throws {
+        self.more = more
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -67,8 +70,14 @@ final class SmallPaper: @unchecked Sendable {
                 if error == nil, !isOver { self.read(connection, all) } else { connection.cancel() }
                 return
             }
-            // the body of a question is not looked at: a tour asks for what the server knows already
-            let line = String(decoding: all[..<end.lowerBound], as: UTF8.self).split(separator: "\r\n").first?.split(separator: " ").map(String.init) ?? []
+            // the body of a question is not looked at: a tour asks for what the server knows already. But all of it has to be here: hung up on before, an upload waits
+            let lines = String(decoding: all[..<end.lowerBound], as: UTF8.self).split(separator: "\r\n")
+            let length = lines.first { $0.lowercased().hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
+            guard all.count >= end.upperBound + length else {
+                if error == nil, !isOver { self.read(connection, all) } else { connection.cancel() }
+                return
+            }
+            let line = lines.first?.split(separator: " ").map(String.init) ?? []
             let (status, type, body) = self.answer(line.first ?? "GET", line.count > 1 ? line[1] : "/")
             let head = "HTTP/1.1 \(status) \(status == 200 ? "OK" : "No")\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
@@ -89,6 +98,9 @@ final class SmallPaper: @unchecked Sendable {
         }
         if isSignedOut { return (401, "application/json", Data("{}".utf8)) }
         if path.hasSuffix("/thumbnail") { return (200, "image/png", Self.page) }
+        if let own = more["\(method) \(path)"] ?? more["\(path)?\(asked("review") ?? "")"] ?? more[path] {
+            return (200, path.hasSuffix("/text") ? "text/plain" : "application/json", Data(own.utf8))
+        }
         let text: String? = switch path {
         case "me": Self.me
         case "documents": Self.list(review: asked("review") ?? "archive")

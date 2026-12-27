@@ -9,6 +9,7 @@ final class IPadScreenshotTests: IPadScreenshotCase {
     override var prefix: String { "MATPAPER_" }
 
     override func setUpWithError() throws {
+        _ = XCUIApplication.noWaitForCrashReports // MatTestSupport starts the app
         try super.setUpWithError()
         try XCTSkipIf((environment["MATPAPER_SERVER"] ?? "").isEmpty || (environment["MATPAPER_TOKEN"] ?? "").isEmpty, "no MatPaper to show")
     }

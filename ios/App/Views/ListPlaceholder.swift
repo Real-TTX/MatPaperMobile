@@ -24,6 +24,7 @@ struct ListPlaceholder<Empty: View>: View {
                     .buttonStyle(.borderedProminent)
                     .tint(MatTheme.paperGreen)
                     .controlSize(.large)
+                    .padding(.top, 12) // without a description iOS sets it right against the title
             }
         case .failed(let message):
             FailedPage(title: failure, message: message, retry: retry)

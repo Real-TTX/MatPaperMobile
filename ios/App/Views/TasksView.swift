@@ -61,6 +61,7 @@ struct TasksView: View {
                 }
             }
             .navigationTitle(Text("Tasks"))
+            .pageBar()
             .navigationDestination(for: TaskRoute.self) { route in
                 Group {
                     switch route {
@@ -383,7 +384,7 @@ struct RunRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: run.taskName ?? TaskTexts.runKind(run.kind))
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(isLarge ? 4 : 1)
                 // a long kind is cut, the time never
                 line {
                     Text(verbatim: TaskTexts.runKind(run.kind))
@@ -505,6 +506,7 @@ private struct RunsSection: View {
 
 /// What a rule or group brought in, each opened as a document.
 private struct BroughtInSection: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let documents: ImportedDocuments?
 
     var body: some View {
@@ -514,7 +516,7 @@ private struct BroughtInSection: View {
                     NavigationLink(value: DocumentRef(id: item.id)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: item.title)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                             if let added = item.added.flatMap(ISODate.parse) {
                                 Text(added.formatted(date: .abbreviated, time: .shortened))
                                     .font(.caption)
@@ -617,14 +619,16 @@ struct ImportRuleView: View {
         .matReadableWidth()
         .navigationTitle(Text(verbatim: page.item?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .following(page)
-        .confirmationDialog(String(localized: "Start “\(page.item?.name ?? "")” over?"), isPresented: $askReset, titleVisibility: .visible) {
+        .alert(String(localized: "Start “\(page.item?.name ?? "")” over?"), isPresented: $askReset) {
             Button("Start over", role: .destructive) {
                 Task {
                     await board.act { try await $0.resetTask(.import, id) }
                     await page.load()
                 }
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("The rule forgets where it stopped and may bring documents deleted since once more.")
         }
@@ -745,6 +749,7 @@ struct ImportGroupView: View {
         .matReadableWidth()
         .navigationTitle(Text(verbatim: page.item?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .following(page)
     }
 }
@@ -815,6 +820,7 @@ struct ExportTaskView: View {
         .matReadableWidth()
         .navigationTitle(Text(verbatim: page.item?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .following(page)
     }
 }
@@ -891,6 +897,7 @@ struct TaskRunView: View {
         .matReadableWidth()
         .navigationTitle(Text(verbatim: run?.taskName ?? String(localized: "Run")))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .refreshable { await load() }
         .task { await load() }
         .task(id: run?.isRunning) {
@@ -969,6 +976,7 @@ struct ImportPreviewView: View {
         }
         .navigationTitle(Text("Dry run"))
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         .task { await load() }
     }
 

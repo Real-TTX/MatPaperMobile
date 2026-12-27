@@ -173,6 +173,7 @@ struct FilingEditor: View {
     /// The document as MatPaper has it now, though it was not saved here: MatPaper refused to file it, but not all of the change, or a recipient was put back.
     let onChanged: (PaperDocument) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// As MatPaper has it, and as it was when the page was opened.
     @State private var document: PaperDocument
     @State private var began: PaperDocument
@@ -286,27 +287,32 @@ struct FilingEditor: View {
                             }
                             .accessibilityIdentifier("numberRange")
                         }
-                        HStack {
+                        // beside its two buttons, large letters would leave no room for the number
+                        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout())
+                        row {
                             TextField(numberFormat, text: $draft.archiveNumber)
                                 .keyboardType(.numberPad)
                                 .accessibilityIdentifier("archiveNumber")
                             if me?.archiveNumbers?.enabled == true {
-                                Button {
-                                    scanningLabel = true
-                                } label: {
-                                    Image(systemName: "qrcode.viewfinder")
+                                HStack {
+                                    Button {
+                                        scanningLabel = true
+                                    } label: {
+                                        Image(systemName: "qrcode.viewfinder")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel(Text("Scan the label"))
+                                    .accessibilityIdentifier("scanArchiveLabel")
+                                    Button(action: takeNextNumber) {
+                                        Text("Next free")
+                                            .fixedSize()
+                                            .opacity(isAsking ? 0 : 1)
+                                            .overlay { if isAsking { ProgressView() } }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(isAsking)
+                                    .accessibilityIdentifier("nextArchiveNumber")
                                 }
-                                .buttonStyle(.bordered)
-                                .accessibilityLabel(Text("Scan the label"))
-                                .accessibilityIdentifier("scanArchiveLabel")
-                                Button(action: takeNextNumber) {
-                                    Text("Next free")
-                                        .opacity(isAsking ? 0 : 1)
-                                        .overlay { if isAsking { ProgressView() } }
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(isAsking)
-                                .accessibilityIdentifier("nextArchiveNumber")
                             }
                         }
                     } header: {
@@ -347,7 +353,7 @@ struct FilingEditor: View {
                 }
             }
             .matReadableWidth()
-            .navigationTitle(mode == .confirm ? Text("Check") : Text("Edit"))
+            .sheetTitle(mode == .confirm ? Text("Check") : Text("Edit"))
             .fullScreenCover(isPresented: $scanningLabel) {
                 if let me {
                     let store = store
@@ -366,7 +372,7 @@ struct FilingEditor: View {
                     }
                 }
             }
-            .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: cancel)
@@ -391,12 +397,11 @@ struct FilingEditor: View {
         if !store.storageLocations.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 LabeledContent {
-                    Picker("Storage location", selection: $location) {
+                    NameMenu(label: Text("Storage location"), name: store.storageLocations.first { $0.id == location }?.name ?? "–", selection: $location) {
                         ForEach(store.storageLocations) { location in
                             Text(verbatim: location.name).tag(Optional(location.id))
                         }
                     }
-                    .labelsHidden()
                 } label: {
                     Text("Storage location")
                 }

@@ -132,6 +132,7 @@ struct InboxView: View {
                 }
             }
             .navigationTitle(Text("Inbox"))
+            .pageBar()
             .navigationDestination(for: PaperDocument.self) { document in
                 DocumentView(document: document, store: store)
                     .matPushedPage()
@@ -166,9 +167,7 @@ struct InboxView: View {
             .task { await store.refreshInbox() }
             .task(id: store.inbox.contains(where: \.isReading)) { await store.followInbox() }
             .actionError($error)
-            .confirmationDialog(questionTitle, isPresented: Binding(get: { deleting != nil || blocking != nil },
-                                                                   set: { if !$0 { deleting = nil; blocking = nil } }),
-                                titleVisibility: .visible) {
+            .alert(questionTitle, isPresented: Binding(get: { deleting != nil || blocking != nil }, set: { if !$0 { deleting = nil; blocking = nil } })) {
                 if let document = blocking {
                     Button("Delete and block", role: .destructive) { decide(document) { try await store.delete(document, block: true) } }
                         .accessibilityIdentifier("confirmBlock")
@@ -178,6 +177,7 @@ struct InboxView: View {
                         Button("Delete and block", role: .destructive) { decide(document) { try await store.delete(document, block: true) } }
                     }
                 }
+                Button("Cancel", role: .cancel) {}
             } message: {
                 if let blocking {
                     Text(verbatim: DeleteText.blockQuestion(blocking))

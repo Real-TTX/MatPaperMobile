@@ -9,6 +9,7 @@ final class ScreenshotTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        _ = XCUIApplication.noWaitForCrashReports // also of a test that is left out
     }
 
     private func launch(reset: Bool = false, appearance: String = "light", gallery: Bool = false, library: Bool = false) -> XCUIApplication {
@@ -32,7 +33,7 @@ final class ScreenshotTests: XCTestCase {
         if library {
             app.launchEnvironment["MATPAPER_NAS_SHOW"] = "1"
         }
-        app.launch()
+        app.launch(for: self)
         return app
     }
 
@@ -288,13 +289,12 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
             shot(app, "34-swipe-block" + suffix)
             block.tap()
-            let sure = app.buttons["confirmBlock"].firstMatch
+            let sure = app.alerts.buttons["Löschen und sperren"].firstMatch
             XCTAssertTrue(sure.waitForExistence(timeout: 5), "the question")
             sleep(1)
             shot(app, "35-block-question" + suffix)
-            // iOS 26 asks in a popover without Abbrechen: a tap beside it closes it
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
-            XCTAssertFalse(sure.waitForExistence(timeout: 2), "the question is closed")
+            app.alerts.buttons["Abbrechen"].firstMatch.tap()
+            XCTAssertTrue(sure.waitForNonExistence(timeout: 5), "the question is closed")
             sleep(1)
 
             // … and in the review it is the first button of the bar: deleted and blocked, the next document comes at once with a line
@@ -306,16 +306,13 @@ final class ScreenshotTests: XCTestCase {
             let count = app.staticTexts["reviewPosition"].label
             // a tap asks (the question says the long press), a long press does it without the question
             app.buttons["block"].tap()
-            let blockSure = app.buttons["confirmBlock"].firstMatch
+            let blockSure = app.alerts.buttons["Löschen und sperren"].firstMatch
             XCTAssertTrue(blockSure.waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gedrückt'")).firstMatch.exists, "the question tells of the long press")
             sleep(1)
             shot(app, "35b-review-block-question" + suffix)
-            // the question stands at the button of the bar (low on the screen): a tap high above closes it
-            let screen = app.frame
-            XCTAssertGreaterThan(blockSure.frame.midY, screen.midY, "the question is at the button, not at the top of the page")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: blockSure.frame.midY > screen.midY ? 0.12 : 0.6)).tap()
-            XCTAssertFalse(blockSure.waitForExistence(timeout: 2), "the question is closed")
+            app.alerts.buttons["Abbrechen"].firstMatch.tap()
+            XCTAssertTrue(blockSure.waitForNonExistence(timeout: 5), "the question is closed")
             app.buttons["block"].press(forDuration: 1.2)
             XCTAssertFalse(blockSure.exists, "a long press asks nothing")
             let notice = app.descendants(matching: .any).matching(identifier: "reviewNotice").firstMatch
@@ -467,7 +464,6 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
             shot(app, "32e-label-taken" + suffix)
             app.buttons["scannerClose"].tap()
-            app.terminate()
         }
     }
 
@@ -478,7 +474,6 @@ final class ScreenshotTests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "widgetGallery").firstMatch.waitForExistence(timeout: 10))
             sleep(1)
             shot(app, "50-widgets" + suffix)
-            app.terminate()
         }
     }
 
@@ -566,7 +561,7 @@ final class ScreenshotTests: XCTestCase {
             let block = app.buttons["swipeBlock"].firstMatch
             XCTAssertTrue(block.waitForExistence(timeout: 5), "Löschen und sperren in the inbox of the library")
             block.tap()
-            let sure = app.buttons["confirmBlock"].firstMatch
+            let sure = app.alerts.buttons["Löschen und sperren"].firstMatch
             XCTAssertTrue(sure.waitForExistence(timeout: 5))
             sure.tap()
             expectation(for: NSPredicate(format: "count == %d", before - 1), evaluatedWith: scans)

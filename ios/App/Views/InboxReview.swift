@@ -160,6 +160,7 @@ struct ReviewNotice: Identifiable {
 }
 
 struct ReviewNoticeBar: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let notice: ReviewNotice
     let undo: (() -> Void)?
 
@@ -169,13 +170,14 @@ struct ReviewNoticeBar: View {
                 .foregroundStyle(MatTheme.paperGreenText)
             Text(verbatim: notice.text)
                 .font(.subheadline)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .padding(.vertical, 8)
             Spacer(minLength: 8)
             if let undo {
                 Button(action: undo) {
                     Text("Undo")
                         .font(.subheadline.weight(.semibold))
+                        .fixedSize()
                         .chipTarget()
                 }
                 .accessibilityIdentifier("undo")
@@ -183,7 +185,9 @@ struct ReviewNoticeBar: View {
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 16)
-        .background(.regularMaterial, in: Capsule())
+        // as the bar below it: with the largest letters the word of its button was broken
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("reviewNotice")
