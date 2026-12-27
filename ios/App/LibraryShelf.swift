@@ -23,6 +23,12 @@ actor LibraryShelf {
 
     /// What the app opens with: read at once, it is small.
     nonisolated func snapshot() -> NASStore.Snapshot? {
+        #if DEBUG
+        // `MATPAPER_NAS_SNAPSHOT=<JSON>`: a tour without a NAS hands over what the library opens with (`LayoutTests`)
+        if let given = ProcessInfo.processInfo.environment["MATPAPER_NAS_SNAPSHOT"] {
+            return try? JSONDecoder.library.decode(NASStore.Snapshot.self, from: Data(given.utf8))
+        }
+        #endif
         guard let data = try? Data(contentsOf: snapshotFile) else { return nil }
         return try? JSONDecoder.library.decode(NASStore.Snapshot.self, from: data)
     }

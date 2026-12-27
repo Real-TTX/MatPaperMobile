@@ -39,6 +39,7 @@ struct ScannerView: View {
     @State private var opening: Int64?
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var height
     @AppStorage("scan.automatic") private var automatic = true
     @AppStorage("scan.filter") private var filter = PageFilter.document.rawValue
 
@@ -87,18 +88,24 @@ struct ScannerView: View {
             }
 
             VStack(spacing: 12) {
-                topBar
-                hint
+                topBar.dynamicTypeSize(Self.sizes)
+                // an iPhone held across has no room for both, and the card says the same: it pushed "Abbrechen" off the screen
+                if labelFound == nil || height != .compact { hint }
                 Spacer()
-                if labelMode, let result = reader?.result, !result.isOther {
-                    LabelResultCard(result: result, labels: labels!, again: { reader?.again() }, open: { close(opening: $0) }, pick: pick)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                if let labelFound {
+                    let card = LabelResultCard(result: labelFound, labels: labels!, again: { reader?.again() }, open: { close(opening: $0) }, pick: pick)
+                    ViewThatFits(in: .vertical) {
+                        card
+                        ScrollView { card }
+                    }
+                    .layoutPriority(1)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if switchable {
-                    modeSwitch
+                    modeSwitch.dynamicTypeSize(Self.sizes)
                 }
                 if !labelMode {
-                    bottomBar
+                    bottomBar.dynamicTypeSize(Self.sizes)
                 }
             }
             .animation(.snappy(duration: 0.25), value: reader?.result)
@@ -126,10 +133,16 @@ struct ScannerView: View {
             withAnimation(.easeIn(duration: 0.05)) { flash = true }
             withAnimation(.easeOut(duration: 0.35).delay(0.08)) { flash = false }
         }
-        .confirmationDialog(Text("Discard the scan?"), isPresented: $asking, titleVisibility: .visible) {
+        .alert(Text("Discard the scan?"), isPresented: $asking) {
             Button("Discard \(taken.count) pages", role: .destructive, action: leave)
             Button("Keep scanning", role: .cancel) {}
         }
+    }
+
+    /// The label read, whose card waits for an answer.
+    private var labelFound: LabelReader.Result? {
+        guard labelMode, let result = reader?.result, !result.isOther else { return nil }
+        return result
     }
 
     /// Back, or to the document of a label; asks first when pages were taken here. One that is being taken right now counts too, so that is waited for.
@@ -149,6 +162,9 @@ struct ScannerView: View {
     private func pick(_ number: ArchiveNumber) {
         if case .pick(_, let onPick) = labels?.purpose { onPick(number) }
     }
+
+    /// The buttons over the picture have the height they have, as those of iOS's camera: with the largest letters their words were cut off.
+    private static let sizes = ...DynamicTypeSize.xxxLarge
 
     /// Dokument | Barcode, as the modes of iOS's camera.
     private var modeSwitch: some View {
@@ -310,8 +326,8 @@ struct ScannerView: View {
             .disabled(!canFinish)
             .accessibilityLabel(Text("\(camera.pages.count) pages"))
             .accessibilityIdentifier("scannerPages")
-
-            Spacer()
+            // both sides as wide: the shutter stays in the middle, however long the word at the right is
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
                 camera.capture()
@@ -330,8 +346,6 @@ struct ScannerView: View {
             .accessibilityLabel(Text("Take the page"))
             .accessibilityIdentifier("shutter")
 
-            Spacer()
-
             Button {
                 onDone(camera.draft)
             } label: {
@@ -344,6 +358,7 @@ struct ScannerView: View {
             }
             .disabled(!canFinish)
             .accessibilityIdentifier("scannerDone")
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: 90)
     }

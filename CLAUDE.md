@@ -118,6 +118,17 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   it never comes on the iPad while a page is pushed), or – on the page of a document –
   `ErrorSection` below the preview, which is scrolled to. Its text is `ErrorText.of` / `NASError.text`, nil for something that was cancelled; the button is
   off while it works. Tags in a page wrap (`FlowLayout`), in a row of a list they stay on one line; chips, dots and small buttons have 44 pt (`chipTarget`), and rows of chips scroll to the edges of the list (`chipRow`).
+- **Buttons never lie over one another** (26.12.2026, user, first in MatDo: "teilweise sind die buttons in der ios app übereinander oder an der falschen stelle").
+  Since iOS 26 the buttons of a bar are glass that floats over the rows. *The bar has a ground* (`App/Views/PageBars.swift`): every form, sheet and page with a small title
+  gets `.solidBar()` in the colour of the page (`Color(.systemBackground)` for a plain list), every page with a large one `.pageBar()` (iOS's hard edge, on the iPad too – a
+  ground would cover that title). *The review has a bar of its own at the bottom* (`DocumentView.reviewBar`), never `.bottomBar`: with all four decisions iOS put "Übernehmen"
+  into a "…". *Nothing wide in a bar*: the switcher of the connections is a symbol, never their name, and the title of a sheet between two words
+  (`sheetTitle`) gets smaller before it is cut off; with large letters iOS may still leave one out between two wide buttons ("Bearbeiten" on the iPhone). *Large letters rearrange, they are not cut off*: the archive number stands above its two buttons, the page editor's tools in two rows,
+  the choices of a label one below the other, a menu of names wraps (`NameMenu` – iOS's own menu picker measures that wrongly); only the scanner's buttons over the picture and the
+  review's bar with its notice stop growing at `.xxxLarge`, as iOS's own. On an iPhone held across the card of a label takes the place of the scanner's hint: there is no room for both. *A question is an `.alert`* with its own "Cancel": a `confirmationDialog` is a popover at the view it hangs on, without a way back,
+  and with large letters it cuts off its answers. *The field of a search is always there* (`pageSearch`). `UITests/LayoutCheck.swift` measures it (the file is the same in every app of the
+  family), `LayoutTests` goes through every page at its top, scrolled and at its end, with usual and large letters, on the iPhone and the iPad, and fails on two controls over one
+  another and on one off the screen; what only shows through under a bar is seen on the pictures (`<name>.layout.txt` beside each says what lies over what).
 - **iPad** (`App/Views/PaperSplitView.swift`): wide, `MainView` shows `PaperSplitView` – for Dokumente and Eingang a three-column `NavigationSplitView`
   (`PaperSidebar`, with MatKit's `.matSidebar` right behind the `List` | `DocumentsView(selection:)` / `InboxView(selection:reviewAll:)` – `List(selection:)`, rows tagged by id, `.chosenRowFill()` behind the list (white on the light green of the dark appearance cannot be read; cut off at the column: its green shone through the sidebar), no stack of their own
   | the detail in a `NavigationStack`: `DocumentLoader`, the review `InboxReviewView(onShow:)` of a waiting document – `InboxChoice` (`App/InboxChoice.swift`): every tap in the list begins a review of its own, the
@@ -143,10 +154,10 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   open the documents that have it (`DocumentResultsView` with a `DocumentQuery` of its own, `LibraryResultsView`). `DocumentFilter.add`/`only`.
 - **The review of the inbox** (`App/Views/InboxReview.swift`, user 10.12.2026 "Wenn man eins abhakt, sollte das nächste kommen"): a document
   waiting opens `InboxReviewView` (also "Einzeln durchgehen" at the top right of the inbox): `DocumentView(flow: InboxFlow)` – the first page larger
-  (470 pt; 420 outside the review; the rows' thumbnails 56 × 76), "2 von 7" and up/down in the bar at the top, the tab bar hidden, the decisions in the
-  bar at the bottom: Löschen und sperren (or Löschen), Ignorieren, Bearbeiten (the confirm editor), **Übernehmen** at once (into the location it is meant
-  for). **Delete and block / Delete** (`HoldButton`, user 11.12.2026 "mit einem Longpress … dass beides geht"): a tap asks – at the button
-  (`askingHere`, iOS 26's popover beside its source; the question says the long press) –, a long press (0.6 s, a warning haptic) does it at once;
+  (470 pt; 420 outside the review; the rows' thumbnails 56 × 76), "2 von 7" and up/down in the bar at the top, the tab bar hidden, the decisions in a
+  bar of its own at the bottom (`reviewBar`): Löschen und sperren (or Löschen), Ignorieren, Bearbeiten (the confirm editor), **Übernehmen** at once (into the location it is meant
+  for). **Delete and block / Delete** (`HoldButton`, user 11.12.2026 "mit einem Longpress … dass beides geht"): a tap asks
+  (an alert, which says the long press), a long press (0.6 s, a warning haptic) does it at once;
   gestures, not a `Button` (in a toolbar iOS makes a bar button item and drops an added gesture); VoiceOver: the action asks, "Sofort löschen und
   sperren" is an action of its own. Ignorieren only where MatPaper allows it: `PaperDocument.isStaged` (MatPaper 1.0.207, 10.12.2026: a file still in the staging area – an upload, a scan, an import – is confirmed or deleted, never ignored; nil from an older MatPaper = offered as before, its 409 shown) → `mayBeIgnored`, also for the swipe. Every decision shows the next document (the one that moved up into its place; `PaperStore.take` keeps a document changed in the inbox at its
   place) with a line for 4 s (with VoiceOver it is read out and stays until the next decision; with "Reduce Motion" nothing slides) – ignoring and deleting a filed document into the trash can be undone (back at its place: `moveInInbox`); the last one leads
@@ -359,6 +370,9 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
   `SCREENSHOT_CLASS=StatesTests` (a1 – j2, both devices) needs no server either: `UITests/SmallPaper.swift` answers from inside the test and refuses what
   `failing` names – long names, many tags, large text, a page without an answer, an action that fails, the connections, "Über", a camera that cannot be used; `isAllowed` and
   `isSignedOut` for the sign-in and the way back in (`test0SignIn`); `test8ReviewBesideTheList` (iPad only) what a tap in the inbox opens.
+  `SCREENSHOT_CLASS=LayoutTests` (a10 – a127 usual, b10 – b127 large letters, both devices; `MATPAPER_APPEARANCE=dark` for the dark pictures) needs no server: `UITests/FullPaper.swift` fills
+  `SmallPaper(more:)` with invented documents, names, rules and runs, `MATPAPER_NAS_SNAPSHOT=<JSON>` (DEBUG) is what a library on a NAS nobody can reach opens with.
+  Every UI test starts the app with `launch(for: self)` (`UITests/QuickLaunch.swift`; a test that waited for iOS's crash reports took five minutes more) and never ends it itself.
   **Unit tests without a server**: `Tests/StubServer.swift` is a MatPaper in the test (a `URLProtocol`; its `answer` can wait at a `Gate`, `StubPaper` hands
   documents out in pages and decides about them; as MatPaper, it refuses a tag that is no text) – `PaperStore(connection:api:pageSize:)` and
   `UploadService(configuration:)` take it (`PaperStoreTests`, `LongInboxTests`, `FollowingPagesTests`, `UploadTests`);

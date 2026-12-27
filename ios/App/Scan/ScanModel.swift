@@ -97,6 +97,9 @@ enum PageFilter: String, Codable, CaseIterable, Sendable {
         case .blackWhite: String(localized: "Black and white")
         }
     }
+
+    /// Beside the other three in the page editor: the whole word was cut off on a small iPhone.
+    var shortTitle: String { self == .blackWhite ? String(localized: "B/W") : title }
 }
 
 /// Finds a document in a picture: Vision's document segmentation (iOS 15, the neural network of the document camera), else its rectangle detection.

@@ -24,8 +24,8 @@ final class ScanSafetyTests: XCTestCase {
         super.record(issue)
     }
 
-    /// `again`: with the scans and the queue the run before it left behind; without the `library` a MatPaper that is never reachable either; `camera`: the
-    /// simulated one (`1` or `slow`), else drawn pages.
+    /// `again`: with the scans and the queue the run before it left behind – a start ends the app that still runs, as iOS does –; without the `library` a MatPaper
+    /// that is never reachable either; `camera`: the simulated one (`1` or `slow`), else drawn pages.
     private func launch(again: Bool = false, appearance: String = "light", library: Bool = true, camera: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(\(environment["SCREENSHOT_LANGUAGE"] ?? "de"))", "-AppleLocale", environment["SCREENSHOT_LOCALE"] ?? "de_DE"]
@@ -35,7 +35,7 @@ final class ScanSafetyTests: XCTestCase {
         app.launchEnvironment[camera == nil ? "MATPAPER_FAKE_SCAN" : "MATPAPER_FAKE_CAMERA"] = camera ?? "1"
         app.launchEnvironment["MATPAPER_APPEARANCE"] = appearance
         if !again { app.launchEnvironment["MATPAPER_DRAFTS"] = "clear" }
-        app.launch()
+        app.launch(for: self)
         return app
     }
 
@@ -101,7 +101,7 @@ final class ScanSafetyTests: XCTestCase {
         connection.tap()
         XCTAssertTrue(app.buttons["removeConnection"].waitForExistence(timeout: 10))
         app.buttons["removeConnection"].tap()
-        let share = app.buttons["Scans zuerst teilen"].firstMatch
+        let share = app.alerts.buttons["Scans zuerst teilen"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 5))
         sleep(1)
         shot("88a-disconnect-with-scans")
@@ -109,7 +109,6 @@ final class ScanSafetyTests: XCTestCase {
         sleep(3)
         shot("88b-share-the-scans")
         XCTAssertFalse(app.alerts.firstMatch.exists, "the files could be handed over")
-        app.terminate()
 
         app = launch(again: true, library: false)
         openScan(app)
@@ -138,7 +137,6 @@ final class ScanSafetyTests: XCTestCase {
     func test2AScanOutlivesTheApp() {
         var app = launch()
         scan(app)
-        app.terminate()
 
         app = launch(again: true)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 15), "the start offers the scan")
@@ -148,7 +146,6 @@ final class ScanSafetyTests: XCTestCase {
         XCTAssertEqual(pages(app).count, 2, "both pages are there")
         sleep(2)
         shot("86-continued")
-        app.terminate()
 
         // later: the page Scannen keeps it
         app = launch(again: true, appearance: "dark")
@@ -165,10 +162,8 @@ final class ScanSafetyTests: XCTestCase {
         XCTAssertFalse(app.buttons["continueScan"].waitForExistence(timeout: 2), "given up, it is gone")
 
         // given up on the page Scannen itself
-        app.terminate()
         app = launch()
         scan(app)
-        app.terminate()
         app = launch(again: true)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 15))
         app.alerts.firstMatch.buttons["Später"].tap()
@@ -188,7 +183,6 @@ final class ScanSafetyTests: XCTestCase {
         // the simulated camera takes the sheets by itself
         expectation(for: NSPredicate(format: "label BEGINSWITH '2 '"), evaluatedWith: counter)
         waitForExpectations(timeout: 30)
-        app.terminate()
 
         app = launch(again: true)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 15), "the start offers the scan")
@@ -255,8 +249,9 @@ final class ScanSafetyTests: XCTestCase {
         if let title {
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch.waitForExistence(timeout: 5), "the question")
         }
-        let places = [app.popovers.firstMatch, app.sheets.firstMatch]
-        _ = places[0].waitForExistence(timeout: 3) || places[1].waitForExistence(timeout: 1)
+        // in the middle
+        let places = [app.alerts.firstMatch, app.popovers.firstMatch, app.sheets.firstMatch]
+        _ = places[0].waitForExistence(timeout: 2) || places[1].waitForExistence(timeout: 2) || places[2].waitForExistence(timeout: 1)
         let place = places.first { $0.exists } ?? app
         let answer = place.buttons.matching(NSPredicate(format: "label CONTAINS %@", button)).firstMatch
         XCTAssertTrue(answer.waitForExistence(timeout: 5), "the question offers \(button)")
@@ -265,8 +260,8 @@ final class ScanSafetyTests: XCTestCase {
 
     /// With its "Abbrechen", or – iOS 26 has none in a popover – with a tap beside it.
     private func closeQuestion(_ app: XCUIApplication, _ answer: XCUIElement) {
-        let cancel = app.sheets.buttons["Abbrechen"].firstMatch
-        if cancel.exists {
+        let cancel = [app.alerts, app.sheets].map { $0.buttons["Abbrechen"].firstMatch }.first { $0.exists }
+        if let cancel {
             cancel.tap()
         } else {
             beside(app).tap()
