@@ -1,0 +1,44 @@
+# Builds and tests MatPaper for Android: unit tests, lint, the app itself. MatKit is built along from its own repository.
+name: Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      matkit:
+        description: Branch or tag of MatKit
+        default: main
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/checkout@v4
+        with:
+          repository: Real-TTX/MatKit
+          ref: ${{ inputs.matkit || 'main' }}
+          path: MatKit
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Tests, lint, app
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatPaper-Android-to-try   # signed with a debug key: not for a store
+          path: app/android/app/build/outputs/apk/release/*.apk

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:enabled="true" android:icon="@drawable/ic_scan" android:shortcutId="scan" android:shortcutShortLabel="@string/scan_document">
+        <intent android:action="info.schmoldt.matpaper.SCAN" android:targetClass="info.schmoldt.matpaper.MainActivity" android:targetPackage="info.schmoldt.matpaper" />
+    </shortcut>
+</shortcuts>

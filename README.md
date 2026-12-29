@@ -3,7 +3,8 @@
 # MatPaperMobile
 
 The mobile apps of [MatPaper](https://github.com/Real-TTX/MatPaper): **`ios/`** – native SwiftUI for iPhone and iPad, talking to MatPaper through its API for
-apps – and `android/` (later). The shared Swift package is [MatKit](https://github.com/Real-TTX/MatKit). Until 11.12.2026 the app lived in
+apps – and **[`android/`](android/README.md)** – Kotlin and Jetpack Compose for
+phones and tablets. What they share is [MatKit](https://github.com/Real-TTX/MatKit). Until 11.12.2026 the app lived in
 [MatMobile](https://github.com/Real-TTX/MatMobile).
 
 ## Varianten
@@ -12,7 +13,7 @@ apps – and `android/` (later). The shared Swift package is [MatKit](https://gi
 |---|---|
 | Web (Server, PWA) – das Haupt-Repo | [MatPaper](https://github.com/Real-TTX/MatPaper) |
 | Desktop (Windows, macOS) | [MatPaperDesktop](https://github.com/Real-TTX/MatPaperDesktop) |
-| iOS, später Android | **MatPaperMobile** (dieses Repo: `ios/`, `android/`) |
+| iOS, Android | **MatPaperMobile** (dieses Repo: `ios/`, `android/`) |
 
 MatPaper runs on the iPhone and the **iPad**. On the iPad (full screen, a large window, two thirds of a split) a **sidebar** takes the place of the tabs,
 as in Photos, Reminders and Files; grids get more columns, forms and settings stay the width of a page, the texts say "iPad". Slide Over, a third of the

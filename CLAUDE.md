@@ -6,7 +6,7 @@ Guidance for working in this repository. Keep it in sync with the code. The comm
 ## What this is
 
 MatPaper for iOS (native SwiftUI, iOS 17+, iPhone and iPad) in `ios/` – the phone and tablet app of [MatPaper](https://github.com/Real-TTX/MatPaper); `android/`
-is a placeholder. It talks to its server through the server's API for apps with a token of the device sign-in; nothing here has its own backend.
+is the same app for Android (Kotlin, Jetpack Compose, Android 9+, `android/README.md`; MatKit's Android part is built along from its checkout beside this repository). It talks to its server through the server's API for apps with a token of the device sign-in; nothing here has its own backend.
 Until 11.12.2026 the app lived in [MatMobile](https://github.com/Real-TTX/MatMobile) (`Apps/MatPaper`, history kept). Shared code is the Swift package
 **MatKit** ([github.com/Real-TTX/MatKit](https://github.com/Real-TTX/MatKit), its CLAUDE.md says what is in it), taken by its tag in `ios/project.yml`;
 `MATKIT_LOCAL=1 scripts/mac.sh …` builds with the checkout of MatKit beside this repository (`Development/MatKit`) instead – for changing both together
