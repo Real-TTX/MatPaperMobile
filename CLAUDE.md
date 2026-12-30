@@ -44,7 +44,7 @@ AccentColor the same, `LaunchBackground` #268538. iOS 17 (the widgets 18).
 
 - **Connections** (`Shared/Account.swift`): one or more MatPapers (name, address, account – never a secret) and libraries on a NAS (below) in the app group's defaults, the key of the
   device (`mp_…`, `token.<id>`) in the keychain; `Connections.currentID` = the MatPaper shown (`ConnectionSwitcher` top left with two or more, on the iPad only in the sidebar: `isBesideSidebar`).
-  Sign-in in the browser: `SignInView` on MatKit's blocks as in every app of the family (`MatServer.reach` = the address as typed, else its root; `MatSignInWaiting` = the
+  Sign-in in the browser: `SignInView` on MatKit's blocks as in every app of the family (`MatServer.reach` = the address as typed, else its root; `MatSignInButton` = the filled "Verbinden" below it; `MatSignInWaiting` = the
   code; `.matSignInPage` = the page full screen, never a sheet of its own round Safari; a server without https in the own network is offered "Ohne Verschlüsselung
   verbinden"; the device is called `MatDevice.label()`, which carries a mark of this iPhone, for MatPaper keeps one key per account and name);
   a sign-in of the same server (`MatServer.same`) and account only replaces the key (`AppModel.connected`). Removing forgets key, snapshot, files, pictures, `features.<id>`
